@@ -408,8 +408,8 @@ export const egolDb = {
       name: p.name,
       isGuest: p.is_guest ?? p.isGuest ?? false,
       avatarUrl: p.avatar_url ?? p.avatarUrl ?? `https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=250&q=80`,
-      currentPrice: Number(p.current_price ?? p.currentPrice ?? 20),
-      previousPrice: Number(p.previous_price ?? p.previousPrice ?? 20),
+      currentPrice: Number(p.current_price ?? p.currentPrice ?? 20000),
+      previousPrice: Number(p.previous_price ?? p.previousPrice ?? 20000),
       priceChangePct: Number(p.price_change_pct ?? p.priceChangePct ?? 0),
       averageRating: Number(p.average_rating ?? p.averageRating ?? 0),
       ratingsCount: Number(p.ratings_count ?? p.ratingsCount ?? 0),
@@ -986,7 +986,8 @@ export const egolDb = {
       console.error('Error updating match with acta:', matchErr);
     }
 
-    // 2. Actualizar estadísticas y precio de cada jugador usando scoring.ts (EGOL_FANTASY.md sec. 6 y 7)
+    // 2. Actualizar estadísticas y precio de cada jugador solo si el acta ya queda puntuada ('scored')
+    if (newStatus === 'scored') {
     try {
       const { data: currentPlayers } = await supabase.from('players').select('*');
       if (currentPlayers) {
@@ -999,7 +1000,7 @@ export const egolDb = {
 
         for (const [pId, st] of Object.entries(stats)) {
           const p = currentPlayers.find((item: any) => item.id === pId);
-          const rawPrice = Number(p?.current_price ?? 20);
+          const rawPrice = Number(p?.current_price ?? 20000);
           // Detectar y convertir precios en M€ a K€
           const price = rawPrice <= 1000 ? rawPrice * 1000 : rawPrice;
           currentPrices[pId] = price;
@@ -1036,7 +1037,7 @@ export const egolDb = {
             matchesPlayed: (currentStats.matchesPlayed || 0) + 1
           };
 
-          const rawCurrentPrice = Number(p.current_price ?? 20);
+          const rawCurrentPrice = Number(p.current_price ?? 20000);
           const currentPrice = rawCurrentPrice <= 1000 ? rawCurrentPrice * 1000 : rawCurrentPrice;
 
           await supabase
@@ -1085,6 +1086,7 @@ export const egolDb = {
       }
     } catch (e) {
       console.error('Error updating player stats in Supabase:', e);
+    }
     }
 
     return { success: !matchErr, match: updatedMatch as any };
@@ -1471,6 +1473,7 @@ export const egolDb = {
       });
 
       // Actualizar jugadores
+      const updatedPlayerStats = { ...(match.playerStats || {}) };
       for (const [pId, sc] of Object.entries(playerScores)) {
         const p = currentPlayers.find((item: any) => item.id === pId);
         if (!p) continue;
@@ -1488,6 +1491,15 @@ export const egolDb = {
 
         const rawCurrentPrice = Number(p.current_price ?? 20000);
         const currentPrice = rawCurrentPrice <= 1000 ? rawCurrentPrice * 1000 : rawCurrentPrice;
+        const prevCount = Number(p.ratings_count ?? 0);
+        const prevAvg = Number(p.average_rating ?? 0);
+        const newCount = prevCount + 1;
+        const newAvg = Math.round((((prevAvg * prevCount) + sc.votesPoints) / newCount) * 10) / 10;
+
+        updatedPlayerStats[pId] = {
+          ...(updatedPlayerStats[pId] || { goals: 0, assists: 0, ownGoals: 0, saves: 0 }),
+          rating: Math.round(sc.votesPoints * 100) / 100
+        };
 
         await supabase
           .from('players')
@@ -1496,7 +1508,8 @@ export const egolDb = {
             previous_price: currentPrice,
             current_price: sc.newPrice,
             price_change_pct: sc.priceChangePct,
-            average_rating: Math.round(sc.votesPoints * 10) / 10
+            average_rating: newAvg,
+            ratings_count: newCount
           })
           .eq('id', pId);
       }
@@ -1535,7 +1548,8 @@ export const egolDb = {
       await supabase
         .from('pachangas')
         .update({
-          status: 'scored'
+          status: 'scored',
+          player_stats: updatedPlayerStats
         })
         .eq('id', matchId);
 
@@ -1544,6 +1558,112 @@ export const egolDb = {
     } catch (e: any) {
       console.error('Error publishing match results:', e);
       return { success: false, message: e.message || 'Error al publicar resultados.' };
+    }
+  },
+
+  async recalculateMarketFromMatches(): Promise<{ success: boolean; message: string }> {
+    try {
+      const [{ data: currentPlayers, error: pErr }, matches] = await Promise.all([
+        supabase.from('players').select('*'),
+        this.getMatches()
+      ]);
+
+      if (pErr || !currentPlayers) {
+        return { success: false, message: 'No se pudieron cargar los jugadores.' };
+      }
+
+      const finishedMatches = matches
+        .filter(m => m.status === 'scored' || m.status === 'published')
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      if (finishedMatches.length === 0) {
+        return { success: false, message: 'No hay partidos publicados para recalcular el mercado.' };
+      }
+
+      const runningPrices: Record<string, number> = {};
+      const previousPrices: Record<string, number> = {};
+      const lastChangePct: Record<string, number> = {};
+
+      currentPlayers.forEach((p: any) => {
+        runningPrices[p.id] = 20000;
+        previousPrices[p.id] = 20000;
+        lastChangePct[p.id] = 0;
+      });
+
+      for (const m of finishedMatches) {
+        const teamA = m.teamA || [];
+        const teamB = m.teamB || [];
+        const stats = m.playerStats || {};
+        const statsInput: Record<string, any> = {};
+        const directNormalizedVotes: Record<string, Record<string, number>> = {};
+        const hasRawVotes = m.rawVotes && Object.keys(m.rawVotes).length > 0;
+
+        const allIds = Array.from(new Set([...teamA, ...teamB, ...Object.keys(stats)]));
+        for (const pId of allIds) {
+          const st = stats[pId] || { goals: 0, assists: 0, ownGoals: 0, saves: 0 };
+          statsInput[pId] = {
+            playerId: pId,
+            team: teamA.includes(pId) ? 'A' : 'B',
+            goals: st.goals || 0,
+            assists: st.assists || 0,
+            ownGoals: st.ownGoals || 0,
+            saves: st.saves || 0,
+          };
+        }
+
+        if (!hasRawVotes) {
+          const hasStoredRatings = Object.values(stats).some((st: any) => st?.rating !== undefined && Number(st.rating) > 0);
+          if (hasStoredRatings && teamA.length >= 2 && teamB.length >= 2) {
+            // Reconstruir votos normalizados a partir del rating guardado para respetar 50% votos + 50% stats
+            const virtualVoters = [teamA[0], teamA[1], teamB[0], teamB[1]];
+            virtualVoters.forEach(vId => {
+              directNormalizedVotes[vId] = {};
+              allIds.forEach(tId => {
+                if (tId !== vId) {
+                  const r = Number(stats[tId]?.rating ?? 5);
+                  directNormalizedVotes[vId][tId] = Math.max(0, Math.min(1, r / 10));
+                }
+              });
+            });
+          }
+        }
+
+        const scores = calculateMatchScores({
+          scoreA: m.scoreA ?? 0,
+          scoreB: m.scoreB ?? 0,
+          stats: statsInput,
+          votesByVoter: hasRawVotes ? m.rawVotes : undefined,
+          directNormalizedVotes: !hasRawVotes && Object.keys(directNormalizedVotes).length > 0 ? directNormalizedVotes : undefined,
+          currentPrices: runningPrices,
+        });
+
+        for (const [pId, sc] of Object.entries(scores)) {
+          previousPrices[pId] = runningPrices[pId] ?? 20000;
+          runningPrices[pId] = sc.newPrice;
+          lastChangePct[pId] = Math.round(sc.priceChangePct * 100) / 100;
+        }
+      }
+
+      await Promise.all(
+        currentPlayers.map((p: any) =>
+          supabase
+            .from('players')
+            .update({
+              previous_price: previousPrices[p.id] ?? 20000,
+              current_price: runningPrices[p.id] ?? 20000,
+              price_change_pct: lastChangePct[p.id] ?? 0,
+            })
+            .eq('id', p.id)
+        )
+      );
+
+      return {
+        success: true,
+        message: `Valores de mercado recalculados correctamente a partir de ${finishedMatches.length} partido(s) oficial(es).`
+      };
+    } catch (e: any) {
+      console.error('Error recalculating market prices:', e);
+      return { success: false, message: e.message || 'Error al recalcular el mercado.' };
     }
   },
 

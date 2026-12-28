@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { UserAccount, Player } from '../types';
 import { egolDb, isMarketOrLineupLocked } from '../lib/db';
 import { formatCurrency, formatPercent } from '../lib/utils';
-import { Search, Star, TrendingUp, TrendingDown, Lock } from 'lucide-react';
+import { Search, Star, TrendingUp, TrendingDown, Lock, SlidersHorizontal, X } from 'lucide-react';
+
+type MarketFilter = 'all' | 'free' | 'affordable' | 'owned' | 'regular' | 'guest';
+type MarketSort = 'name' | 'price_desc' | 'price_asc' | 'change_desc' | 'rating_desc' | 'goals_desc' | 'matches_desc';
 
 export default function MarketView({
   user,
@@ -16,6 +19,8 @@ export default function MarketView({
   onUpdateUser: () => void;
 }) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterType, setFilterType] = useState<MarketFilter>('all');
+  const [sortBy, setSortBy] = useState<MarketSort>('name');
   const [toastMessage, setToastMessage] = useState<string>('');
   const [hasPlayedMatches, setHasPlayedMatches] = useState(false);
   const [lockStatus, setLockStatus] = useState<{ isLocked: boolean; reason?: string }>({ isLocked: false });
@@ -24,7 +29,7 @@ export default function MarketView({
     const fetchMatches = async () => {
       try {
         const matches = await egolDb.getMatches();
-        setHasPlayedMatches(matches.some(m => m.status === 'voting' || m.status === 'scored'));
+        setHasPlayedMatches(matches.some(m => m.status === 'voting' || m.status === 'scored' || m.status === 'published'));
         setLockStatus(isMarketOrLineupLocked(matches));
       } catch (e) {
         console.error('Error fetching matches:', e);
@@ -33,9 +38,44 @@ export default function MarketView({
     fetchMatches();
   }, []);
 
-  const filteredPlayers = players.filter(p =>
-    p.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredPlayers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const ownedSet = new Set(user?.ownedPlayerIds || []);
+    const budget = user?.budget ?? 0;
+
+    const filtered = players.filter(p => {
+      if (q && !p.name.toLowerCase().includes(q)) return false;
+
+      if (filterType === 'free') return !ownedSet.has(p.id);
+      if (filterType === 'affordable') return !ownedSet.has(p.id) && p.currentPrice <= budget;
+      if (filterType === 'owned') return ownedSet.has(p.id);
+      if (filterType === 'regular') return !p.isGuest;
+      if (filterType === 'guest') return !!p.isGuest;
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      switch (sortBy) {
+        case 'price_desc':
+          return b.currentPrice - a.currentPrice || a.name.localeCompare(b.name);
+        case 'price_asc':
+          return a.currentPrice - b.currentPrice || a.name.localeCompare(b.name);
+        case 'change_desc':
+          return b.priceChangePct - a.priceChangePct || b.currentPrice - a.currentPrice;
+        case 'rating_desc':
+          return b.averageRating - a.averageRating || b.currentPrice - a.currentPrice;
+        case 'goals_desc':
+          return (b.stats?.goals || 0) - (a.stats?.goals || 0) || b.currentPrice - a.currentPrice;
+        case 'matches_desc':
+          return (b.stats?.matchesPlayed || 0) - (a.stats?.matchesPlayed || 0) || a.name.localeCompare(b.name);
+        case 'name':
+        default:
+          return a.name.localeCompare(b.name);
+      }
+    });
+  }, [players, searchQuery, filterType, sortBy, user]);
+
+  const hasActiveFilters = searchQuery.trim() !== '' || filterType !== 'all' || sortBy !== 'name';
 
   const handleBuy = async (playerId: string) => {
     if (!user) return;
@@ -105,16 +145,86 @@ export default function MarketView({
         </div>
       )}
 
-      {/* Buscador */}
-      <div className="relative w-full sm:w-72">
-        <input
-          type="text"
-          placeholder="Buscar jugador..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full bg-neutral-900 border border-neutral-800 text-white text-xs p-2.5 pl-9 rounded-xl focus:outline-none focus:border-amber-400"
-        />
-        <Search className="h-4 w-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+      {/* Buscador y Filtros */}
+      <div className="bg-neutral-900/70 border border-neutral-800 rounded-xl p-3 space-y-2.5">
+        <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+          <div className="relative w-full sm:w-72">
+            <input
+              type="text"
+              placeholder="Buscar jugador..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-neutral-950 border border-neutral-800 text-white text-xs p-2.5 pl-9 rounded-xl focus:outline-none focus:border-amber-400"
+            />
+            <Search className="h-4 w-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 text-xs text-neutral-400">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
+              <span className="font-bold hidden xs:inline">Orden:</span>
+            </div>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as MarketSort)}
+              className="bg-neutral-950 border border-neutral-800 text-white text-xs px-2.5 py-2 rounded-xl focus:outline-none focus:border-amber-400"
+            >
+              <option value="name">Nombre (A-Z)</option>
+              <option value="price_desc">Precio: Mayor a menor</option>
+              <option value="price_asc">Precio: Menor a mayor</option>
+              <option value="change_desc">Mayor subida (%)</option>
+              <option value="rating_desc">Mejor nota media</option>
+              <option value="goals_desc">Más goles</option>
+              <option value="matches_desc">Más partidos jugados</option>
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setFilterType('all');
+                  setSortBy('name');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-xl text-xs font-bold transition"
+              >
+                <X className="h-3.5 w-3.5" />
+                Limpiar
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[
+              { id: 'all', label: 'Todos' },
+              { id: 'free', label: 'Libres' },
+              ...(user ? [
+                { id: 'affordable', label: 'Fichables' },
+                { id: 'owned', label: 'Mi plantilla' }
+              ] : []),
+              { id: 'regular', label: 'Habituales' },
+              { id: 'guest', label: 'Invitados' }
+            ].map(chip => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setFilterType(chip.id as MarketFilter)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                  filterType === chip.id
+                    ? 'bg-amber-400 text-neutral-950'
+                    : 'bg-neutral-950 border border-neutral-800 text-neutral-400 hover:text-white'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] text-neutral-500 font-semibold">
+            {filteredPlayers.length} de {players.length} jugadores
+          </span>
+        </div>
       </div>
 
       {/* Lista de Jugadores */}

@@ -597,6 +597,28 @@ export default function AdminView({
               + Añadir al Sistema
             </button>
           </form>
+
+          <div className="mt-4 pt-4 border-t border-neutral-800 flex items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold text-neutral-300 block">Sincronizar Mercado</span>
+              <span className="text-[11px] text-neutral-500">Recalcula los precios actuales según los partidos publicados.</span>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!confirm('¿Recalcular el valor de mercado de todos los jugadores según el historial de partidos publicados?')) return;
+                const res = await egolDb.recalculateMarketFromMatches();
+                alert(res.message);
+                if (res.success) {
+                  await loadData();
+                  onRefresh();
+                }
+              }}
+              className="px-3 py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 font-bold rounded-xl text-xs whitespace-nowrap transition cursor-pointer"
+            >
+              Recalcular Mercado
+            </button>
+          </div>
         </div>
       </div>
 
