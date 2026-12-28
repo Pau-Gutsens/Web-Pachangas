@@ -436,6 +436,21 @@ export const egolDb = {
   },
 
   async addPlayer(name: string, isGuest: boolean, avatarUrl?: string): Promise<Player> {
+    const cleanName = name.trim();
+    if (!cleanName) {
+      throw new Error('El nombre del jugador no puede estar vacío.');
+    }
+
+    if (isGuest) {
+      const existingPlayers = await this.getPlayers();
+      const duplicateGuest = existingPlayers.find(
+        p => p.isGuest && p.name.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (duplicateGuest) {
+        throw new Error(`Ya existe un invitado con el nombre "${duplicateGuest.name}".`);
+      }
+    }
+
     const defaultAvatar = isGuest
       ? `https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?auto=format&fit=crop&w=250&q=80`
       : `https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=250&q=80`;
@@ -443,7 +458,7 @@ export const egolDb = {
     const { data, error } = await supabase
       .from('players')
       .insert({
-        name: name.trim(),
+        name: cleanName,
         is_guest: isGuest,
         avatar_url: avatarUrl || defaultAvatar,
         current_price: 20000,
@@ -692,26 +707,46 @@ export const egolDb = {
       return [];
     }
 
-    return (data || [])
+    const mappedMatches: PachangaMatch[] = (data || [])
       .filter((m: any) => normalizeMatchStatus(m.status) !== 'cancelled')
       .map((m: any) => ({
-      id: m.id,
-      date: m.date ? (typeof m.date === 'string' ? m.date.split('T')[0] : new Date(m.date).toISOString().split('T')[0]) : '',
-      startTime: m.start_time || m.startTime || '17:00',
-      endTime: m.end_time || m.endTime || '18:30',
-      format: m.format || 5,
-      status: normalizeMatchStatus(m.status),
-      teamA: Array.isArray(m.team_a) ? m.team_a : (Array.isArray(m.teamA) ? m.teamA : []),
-      teamB: Array.isArray(m.team_b) ? m.team_b : (Array.isArray(m.teamB) ? m.teamB : []),
-      scoreA: m.score_a !== undefined ? m.score_a : m.scoreA,
-      scoreB: m.score_b !== undefined ? m.score_b : m.scoreB,
-      playerStats: m.player_stats || m.playerStats || {},
-      rawVotes: m.raw_votes || m.rawVotes || {},
-      lineupSnapshots: m.lineup_snapshots || m.lineupSnapshots || {},
-      corrections: m.corrections || [],
-      events: Array.isArray(m.events) ? m.events : [],
-      isOfficial: m.is_official ?? m.isOfficial ?? true
-    }));
+        id: m.id,
+        date: m.date ? (typeof m.date === 'string' ? m.date.split('T')[0] : new Date(m.date).toISOString().split('T')[0]) : '',
+        startTime: m.start_time || m.startTime || '17:00',
+        endTime: m.end_time || m.endTime || '18:30',
+        format: m.format || 5,
+        status: normalizeMatchStatus(m.status),
+        teamA: Array.isArray(m.team_a) ? m.team_a : (Array.isArray(m.teamA) ? m.teamA : []),
+        teamB: Array.isArray(m.team_b) ? m.team_b : (Array.isArray(m.teamB) ? m.teamB : []),
+        scoreA: m.score_a !== undefined ? m.score_a : m.scoreA,
+        scoreB: m.score_b !== undefined ? m.score_b : m.scoreB,
+        playerStats: m.player_stats || m.playerStats || {},
+        rawVotes: m.raw_votes || m.rawVotes || {},
+        lineupSnapshots: m.lineup_snapshots || m.lineupSnapshots || {},
+        corrections: m.corrections || [],
+        events: Array.isArray(m.events) ? m.events : [],
+        isOfficial: m.is_official ?? m.isOfficial ?? true
+      }));
+
+    const nowMs = Date.now();
+    const expiredUpcomingIds: string[] = [];
+    const activeMatches = mappedMatches.filter(m => {
+      if (m.status !== 'upcoming' || !m.date) return true;
+      const rawTime = (m.endTime || m.startTime || '23:59').trim();
+      const [hh = '23', mm = '59'] = rawTime.split(':');
+      const matchEnd = new Date(`${m.date}T${hh.padStart(2, '0')}:${mm.padStart(2, '0')}:00`);
+      if (!isNaN(matchEnd.getTime()) && nowMs > matchEnd.getTime()) {
+        expiredUpcomingIds.push(m.id);
+        return false;
+      }
+      return true;
+    });
+
+    if (expiredUpcomingIds.length > 0) {
+      await Promise.allSettled(expiredUpcomingIds.map(id => this.cancelMatch(id)));
+    }
+
+    return activeMatches;
   },
 
   async getMatch(id: string): Promise<PachangaMatch | undefined> {

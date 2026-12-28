@@ -189,16 +189,21 @@ export default function AdminView({
 
   const handleCreateNewPlayer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPlayerName.trim()) return;
+    const trimmedName = newPlayerName.trim();
+    if (!trimmedName) return;
+    if (isGuest && players.some(p => p.isGuest && p.name.trim().toLowerCase() === trimmedName.toLowerCase())) {
+      alert(`Ya existe un invitado con el nombre "${trimmedName}".`);
+      return;
+    }
     try {
-      await egolDb.addPlayer(newPlayerName.trim(), isGuest);
+      await egolDb.addPlayer(trimmedName, isGuest);
       setNewPlayerName('');
       setIsGuest(false);
       onRefresh();
       alert('Jugador registrado en el sistema.');
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      alert('Error al registrar nuevo jugador.');
+      alert(e?.message || 'Error al registrar nuevo jugador.');
     }
   };
 
