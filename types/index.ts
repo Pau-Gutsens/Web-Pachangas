@@ -77,12 +77,19 @@ export interface BudgetTransaction {
   createdAt: string; // ISO string
 }
 
+export interface SeasonChampion {
+  year: number;
+  userId: string;
+  username: string;
+  points: number;
+}
+
 export interface UserNotification {
   id: string;
   userId: string;
   title: string;
   message: string;
-  type: 'budget_adjustment' | 'info' | 'warning';
+  type: 'budget_adjustment' | 'season_champion' | 'info' | 'warning';
   amount?: number; // en K€
   read: boolean;
   createdAt: string;

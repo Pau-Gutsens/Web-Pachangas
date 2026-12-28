@@ -1,4 +1,4 @@
-import { UserAccount, Player, PachangaMatch, UserRole, CorrectionRequest, LineupSnapshot, MatchEvent, BudgetTransaction, BudgetTransactionType, UserNotification } from '../types';
+import { UserAccount, Player, PachangaMatch, UserRole, CorrectionRequest, LineupSnapshot, MatchEvent, BudgetTransaction, BudgetTransactionType, UserNotification, SeasonChampion } from '../types';
 import { calculateMatchScores, calculateManagerPoints } from './scoring';
 import { supabase } from './supabase';
 import { TITULARES, MAX_PLANTILLA } from './config';
@@ -1590,6 +1590,146 @@ export const egolDb = {
     return {};
   },
 
+  async checkAndResetAnnualLeaderboard(rawProfiles?: any[]): Promise<boolean> {
+    try {
+      const currentYear = new Date().getFullYear();
+
+      let profiles = rawProfiles;
+      if (!profiles) {
+        const { data } = await supabase.from('profiles').select('*');
+        profiles = data || [];
+      }
+
+      const hasPendingPoints = profiles.some(
+        (p: any) => Number(p.total_points || 0) !== 0 || Number(p.last_match_points || 0) !== 0
+      );
+      if (!hasPendingPoints) return false;
+
+      // Comprobar si hay algún partido puntuado/publicado en el año actual
+      const { data: matchRows } = await supabase
+        .from('pachangas')
+        .select('date, status');
+
+      const finishedStatuses = ['scored', 'published'];
+      const finishedMatches = (matchRows || []).filter((m: any) =>
+        finishedStatuses.includes(normalizeMatchStatus(m.status)) && m.date
+      );
+
+      const hasFinishedInCurrentYear = finishedMatches.some((m: any) => {
+        const y = Number(String(m.date).split('-')[0]);
+        return y === currentYear;
+      });
+
+      if (hasFinishedInCurrentYear) return false;
+
+      const pastYears = finishedMatches
+        .map((m: any) => Number(String(m.date).split('-')[0]))
+        .filter((y: number) => !isNaN(y) && y < currentYear);
+
+      // Si no hay partidos de años anteriores ni partidos en este año, no reseteamos por si acaso,
+      // salvo que ya haya habido temporada previa registrada.
+      if (pastYears.length === 0) return false;
+
+      const championYear = Math.max(...pastYears);
+
+      // Determinar el campeón del año que terminó (mayor total_points > 0)
+      const sorted = [...profiles]
+        .map((p: any) => ({
+          id: p.id,
+          username: p.name || 'Mánager',
+          points: Number(p.total_points || 0)
+        }))
+        .sort((a, b) => b.points - a.points);
+
+      const topPoints = sorted[0]?.points ?? 0;
+      if (topPoints > 0) {
+        const winners = sorted.filter(u => u.points === topPoints);
+        const existingChamps = getStorage<SeasonChampion[]>('season_champions', []);
+        const updatedChamps = [...existingChamps];
+
+        for (const w of winners) {
+          if (!updatedChamps.some(c => c.year === championYear && c.userId === w.id)) {
+            updatedChamps.push({
+              year: championYear,
+              userId: w.id,
+              username: w.username,
+              points: w.points
+            });
+            try {
+              await supabase.from('user_notifications').insert({
+                user_id: w.id,
+                title: `🏆 Campeón Liga ${championYear}`,
+                message: `${w.username} ganó la liga ${championYear} con ${w.points} pts.`,
+                type: 'season_champion',
+                amount: w.points,
+                read: false
+              });
+            } catch {
+              // Ignorar si la tabla user_notifications no existe aún
+            }
+          }
+        }
+        updatedChamps.sort((a, b) => b.year - a.year);
+        setStorage('season_champions', updatedChamps);
+      }
+
+      // Reiniciar únicamente los puntos fantasy de la liga de los mánagers (NO jugadores ni presupuestos)
+      await Promise.all(
+        profiles.map((p: any) =>
+          supabase
+            .from('profiles')
+            .update({ total_points: 0, last_match_points: 0 })
+            .eq('id', p.id)
+        )
+      );
+
+      const cur = this.getCurrentUser();
+      if (cur) {
+        cur.totalPoints = 0;
+        cur.lastMatchPoints = 0;
+        setStorage('session_user', cur);
+      }
+
+      return true;
+    } catch (e) {
+      console.warn('Error checking annual leaderboard reset:', e);
+      return false;
+    }
+  },
+
+  async getSeasonChampions(): Promise<SeasonChampion[]> {
+    const map = new Map<string, SeasonChampion>();
+    const localChamps = getStorage<SeasonChampion[]>('season_champions', []);
+    localChamps.forEach(c => map.set(`${c.year}-${c.userId}`, c));
+
+    try {
+      const { data, error } = await supabase
+        .from('user_notifications')
+        .select('*')
+        .eq('type', 'season_champion')
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        data.forEach((n: any) => {
+          const yearMatch = String(n.title || '').match(/(\d{4})/);
+          const year = yearMatch ? Number(yearMatch[1]) : new Date(n.created_at).getFullYear() - 1;
+          const nameMatch = String(n.message || '').match(/^(.+?)\s+ganó la liga/);
+          const username = nameMatch ? nameMatch[1] : 'Campeón';
+          const userId = n.user_id || n.userId || username;
+          const points = Number(n.amount ?? 0);
+          const key = `${year}-${userId}`;
+          if (!map.has(key)) {
+            map.set(key, { year, userId, username, points });
+          }
+        });
+      }
+    } catch {
+      // Ignorar si la tabla no existe
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.year - a.year || b.points - a.points);
+  },
+
   async getLeaderboard(): Promise<UserAccount[]> {
     const { data, error } = await supabase
       .from('profiles')
@@ -1601,7 +1741,13 @@ export const egolDb = {
       return cur ? [cur] : [];
     }
 
-    const list = (data || []).map((p: any) => mapProfileToUser(p));
+    let rawList = data || [];
+    const didReset = await this.checkAndResetAnnualLeaderboard(rawList);
+    if (didReset) {
+      rawList = rawList.map((p: any) => ({ ...p, total_points: 0, last_match_points: 0 }));
+    }
+
+    const list = rawList.map((p: any) => mapProfileToUser(p));
 
     // Si por cualquier motivo el usuario local no estuviera devuelto en la lista, añadirlo
     const cur = this.getCurrentUser();

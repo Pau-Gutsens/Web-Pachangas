@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { UserAccount, PachangaMatch, Player } from '../types';
+import { UserAccount, PachangaMatch, Player, SeasonChampion } from '../types';
 import { egolDb } from '../lib/db';
 import { Flame, Star, Trophy, Calendar, Users, ChevronDown, ChevronUp } from 'lucide-react';
 import { formatCurrency, formatPoints } from '../lib/utils';
@@ -12,20 +12,24 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
   const [standings, setStandings] = useState<UserAccount[]>([]);
   const [matches, setMatches] = useState<PachangaMatch[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
+  const [champions, setChampions] = useState<SeasonChampion[]>([]);
   const [selectedMatchId, setSelectedMatchId] = useState<string>('');
   const [expandedManagerId, setExpandedManagerId] = useState<string | null>(null);
+  const currentYear = new Date().getFullYear();
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [sData, mData, pData] = await Promise.all([
+        const [sData, mData, pData, cData] = await Promise.all([
           egolDb.getLeaderboard(),
           egolDb.getMatches(),
-          egolDb.getPlayers()
+          egolDb.getPlayers(),
+          egolDb.getSeasonChampions()
         ]);
         setStandings(sData);
         setMatches(mData);
         setPlayers(pData);
+        setChampions(cData);
         if (mData.length > 0) {
           const finished = mData.find(m => m.status === 'scored' || m.status === 'published');
           setSelectedMatchId(finished ? finished.id : mData[0].id);
@@ -116,11 +120,11 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
       <div className="border-b border-neutral-800 pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg sm:text-xl font-black text-white">
-            {tab === 'general' ? 'Clasificación General' : 'Jornada'}
+            {tab === 'general' ? `Clasificación General ${currentYear}` : 'Jornada'}
           </h2>
           <p className="text-xs text-neutral-400 mt-0.5">
             {tab === 'general'
-              ? 'Puntuación acumulada de la temporada actual de todos los mánagers'
+              ? `Puntuación acumulada de la liga ${currentYear} (se reinicia cada año y corona a un campeón)`
               : 'Desglose y rendimiento de la jornada seleccionada'}
           </p>
         </div>
@@ -174,12 +178,38 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
               <div className="flex items-center gap-3 sm:gap-4 text-right flex-shrink-0">
                 <div>
                   <span className="text-[10px] text-neutral-400 uppercase font-bold block">Puntos</span>
-                  <span className="text-sm font-black text-amber-400">{currentUser.totalPoints} pts</span>
+                  <span className="text-sm font-black text-amber-400">
+                    {(standings.find(u => u.id === currentUser.id)?.totalPoints ?? currentUser.totalPoints)} pts
+                  </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-neutral-400 uppercase font-bold block">Presupuesto</span>
                   <span className="text-sm font-black text-white">{formatCurrency(currentUser.budget)}</span>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {champions.length > 0 && (
+            <div className="bg-neutral-900 border border-amber-400/20 rounded-xl p-3.5 sm:p-4 shadow-sm">
+              <div className="flex items-center gap-2 mb-2.5">
+                <Trophy className="h-4 w-4 text-amber-400" />
+                <h3 className="text-xs font-black uppercase tracking-wider text-amber-400">
+                  Palmarés de Campeones Anuales
+                </h3>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {champions.map((c) => (
+                  <div
+                    key={`${c.year}-${c.userId}`}
+                    className="inline-flex items-center gap-2 bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-lg text-xs"
+                  >
+                    <span className="font-black text-amber-400">{c.year}</span>
+                    <span className="text-neutral-600">•</span>
+                    <span className="font-bold text-white">🏆 {c.username}</span>
+                    <span className="text-[11px] font-semibold text-neutral-400">({c.points} pts)</span>
+                  </div>
+                ))}
               </div>
             </div>
           )}
