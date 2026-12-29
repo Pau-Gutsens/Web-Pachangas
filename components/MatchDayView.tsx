@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { UserAccount, Player, PachangaMatch } from '../types';
 import { egolDb } from '../lib/db';
 import { computeScoresForMatch, computeAccumulatedPlayerPoints } from '../lib/scoring';
-import { Calendar, Clock, Star, CheckCircle, Award, ChevronDown, ChevronUp, Users, ArrowUp, ArrowDown, HelpCircle, AlertCircle, Flame, Play, Undo2, XCircle, ShieldAlert } from 'lucide-react';
+import { Calendar, Clock, Star, CheckCircle, Award, ChevronDown, ChevronUp, Users, ArrowUp, ArrowDown, HelpCircle, AlertCircle, Flame, Play, Undo2, XCircle, ShieldAlert, GripVertical } from 'lucide-react';
 
 export default function MatchDayView({
   user,
@@ -18,6 +18,9 @@ export default function MatchDayView({
   const [matches, setMatches] = useState<PachangaMatch[]>([]);
   const [expandedMatchId, setExpandedMatchId] = useState<string | null>(null);
   const [orderedRanking, setOrderedRanking] = useState<string[]>([]);
+  const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
+  const draggingIdxRef = useRef<number | null>(null);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [hasVoted, setHasVoted] = useState(false);
   const [savingVote, setSavingVote] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
@@ -292,6 +295,66 @@ export default function MatchDayView({
       copy[index] = temp;
       return copy;
     });
+  };
+
+  const handleDragStart = (e: React.PointerEvent<HTMLDivElement>, index: number) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    draggingIdxRef.current = index;
+    setDraggingIdx(index);
+  };
+
+  const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const currentIdx = draggingIdxRef.current;
+    if (currentIdx === null) return;
+
+    const clientY = e.clientY;
+    if (currentIdx > 0) {
+      const prevEl = rowRefs.current[currentIdx - 1];
+      if (prevEl) {
+        const prevRect = prevEl.getBoundingClientRect();
+        if (clientY < prevRect.top + prevRect.height * 0.65) {
+          const targetIdx = currentIdx - 1;
+          draggingIdxRef.current = targetIdx;
+          setDraggingIdx(targetIdx);
+          setOrderedRanking(prev => {
+            const copy = [...prev];
+            const tmp = copy[targetIdx];
+            copy[targetIdx] = copy[currentIdx];
+            copy[currentIdx] = tmp;
+            return copy;
+          });
+          return;
+        }
+      }
+    }
+
+    if (currentIdx < orderedRanking.length - 1) {
+      const nextEl = rowRefs.current[currentIdx + 1];
+      if (nextEl) {
+        const nextRect = nextEl.getBoundingClientRect();
+        if (clientY > nextRect.top + nextRect.height * 0.35) {
+          const targetIdx = currentIdx + 1;
+          draggingIdxRef.current = targetIdx;
+          setDraggingIdx(targetIdx);
+          setOrderedRanking(prev => {
+            const copy = [...prev];
+            const tmp = copy[targetIdx];
+            copy[targetIdx] = copy[currentIdx];
+            copy[currentIdx] = tmp;
+            return copy;
+          });
+        }
+      }
+    }
+  };
+
+  const handleDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    draggingIdxRef.current = null;
+    setDraggingIdx(null);
   };
 
   const handleSubmitRanking = async () => {
@@ -890,7 +953,7 @@ export default function MatchDayView({
                       Votación de Participantes (Ranking de Mejor a Peor)
                     </h4>
                     <p className="text-xs text-neutral-400 mt-0.5">
-                      Ordena a todos los demás participantes de este partido. El 1º es el mejor; el último es el peor. Tu voto es 100% anónimo.
+                      Ordena a todos los demás participantes deslizando desde <span className="text-amber-400 font-bold">⋮⋮</span> (o usando las flechas). El 1º es el mejor; el último es el peor. Tu voto es 100% anónimo.
                     </p>
                   </div>
                   {hasVoted && (
@@ -938,17 +1001,33 @@ export default function MatchDayView({
                         const p = players.find(item => item.id === pId);
                         if (!p) return null;
                         const isTeamA = activeMatch.teamA?.includes(pId);
+                        const isDragging = draggingIdx === idx;
 
                         return (
                           <div
                             key={pId}
-                            className={`p-2.5 rounded-xl border flex items-center justify-between gap-3 transition ${
-                              idx === 0
+                            ref={el => { rowRefs.current[idx] = el; }}
+                            className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 sm:gap-3 transition-colors select-none ${
+                              isDragging
+                                ? 'bg-neutral-800 border-amber-400 ring-2 ring-amber-400/50 shadow-xl scale-[1.01] z-10 relative'
+                                : idx === 0
                                 ? 'bg-amber-500/10 border-amber-400/40'
                                 : 'bg-neutral-900 border-neutral-800'
                             }`}
                           >
-                            <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                              <div
+                                onPointerDown={(e) => handleDragStart(e, idx)}
+                                onPointerMove={handleDragMove}
+                                onPointerUp={handleDragEnd}
+                                onPointerCancel={handleDragEnd}
+                                style={{ touchAction: 'none' }}
+                                className="w-8 h-10 -ml-1 flex items-center justify-center text-neutral-400 hover:text-amber-400 active:text-amber-400 cursor-grab active:cursor-grabbing flex-shrink-0"
+                                title="Mantén y desliza para mover de posición"
+                              >
+                                <GripVertical className="h-5 w-5" />
+                              </div>
+
                               <span className={`w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs flex-shrink-0 ${
                                 idx === 0
                                   ? 'bg-amber-400 text-neutral-950'
