@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { UserAccount, Player, PachangaMatch } from '../types';
 import { egolDb } from '../lib/db';
-import { computeScoresForMatch } from '../lib/scoring';
+import { computeScoresForMatch, computeAccumulatedPlayerPoints } from '../lib/scoring';
 import { Calendar, Clock, Star, CheckCircle, Award, ChevronDown, ChevronUp, Users, ArrowUp, ArrowDown, HelpCircle, AlertCircle, Flame, Play, Undo2, XCircle, ShieldAlert } from 'lucide-react';
 
 export default function MatchDayView({
@@ -46,6 +46,8 @@ export default function MatchDayView({
 
   // Partido activo que se vaya a celebrar o esté en votación/juego/verificación
   const activeMatch = matches.find(m => m.status === 'upcoming' || m.status === 'live' || m.status === 'closed' || m.status === 'voting');
+
+  const playerPointsMap = useMemo(() => computeAccumulatedPlayerPoints(matches), [matches]);
 
   // Historial de partidos (únicamente partidos finalizados con acta publicada, nunca cancelados)
   const historyMatches = matches.filter(m => m.id !== activeMatch?.id && m.status !== 'cancelled' && (m.status === 'scored' || m.status === 'published'));
@@ -805,10 +807,12 @@ export default function MatchDayView({
                             )}
                           </span>
                         </div>
-                        {player.averageRating > 0 && (
+                        {(playerPointsMap[player.id]?.matchesCount > 0 || player.averageRating > 0) && (
                           <span className="flex items-center gap-1 text-amber-400 text-xs font-bold">
                             <Star className="h-3 w-3 fill-amber-400" />
-                            {player.averageRating}
+                            {playerPointsMap[player.id]
+                              ? `${playerPointsMap[player.id].totalPoints} pts`
+                              : `${player.averageRating} pts`}
                           </span>
                         )}
                       </div>
@@ -850,10 +854,12 @@ export default function MatchDayView({
                             )}
                           </span>
                         </div>
-                        {player.averageRating > 0 && (
+                        {(playerPointsMap[player.id]?.matchesCount > 0 || player.averageRating > 0) && (
                           <span className="flex items-center gap-1 text-amber-400 text-xs font-bold">
                             <Star className="h-3 w-3 fill-amber-400" />
-                            {player.averageRating}
+                            {playerPointsMap[player.id]
+                              ? `${playerPointsMap[player.id].totalPoints} pts`
+                              : `${player.averageRating} pts`}
                           </span>
                         )}
                       </div>
