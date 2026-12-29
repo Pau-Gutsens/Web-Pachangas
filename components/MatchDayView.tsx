@@ -380,23 +380,31 @@ export default function MatchDayView({
           {/* Cabecera del partido activo */}
           <div className="p-4 sm:p-5 bg-gradient-to-r from-neutral-900 via-neutral-900 to-amber-950/20 border-b border-neutral-800">
             <div className="flex flex-wrap items-center justify-between gap-2.5 mb-2.5">
-              <span className={`text-[11px] font-black uppercase px-2.5 py-0.5 rounded-full border ${
-                activeMatch.status === 'live'
-                  ? 'bg-red-500/20 text-red-400 border-red-500/30 animate-pulse'
-                  : activeMatch.status === 'closed'
-                  ? 'bg-purple-500/20 text-purple-400 border-purple-500/30'
-                  : activeMatch.status === 'voting'
-                  ? 'bg-amber-400/20 text-amber-400 border-amber-400/30'
-                  : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-              }`}>
-                {activeMatch.status === 'live'
-                  ? '● En Juego'
-                  : activeMatch.status === 'closed'
-                  ? '📋 Verificación de Acta'
-                  : activeMatch.status === 'voting'
-                  ? '⭐ Votaciones Abiertas (48h)'
-                  : 'Próximo Encuentro'}
-              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={`text-[11px] font-black uppercase px-2.5 py-0.5 rounded-full border ${
+                  activeMatch.status === 'live'
+                    ? 'bg-red-500/20 text-red-400 border-red-500/30 animate-pulse'
+                    : activeMatch.status === 'closed'
+                    ? 'bg-purple-500/20 text-purple-400 border-purple-500/30'
+                    : activeMatch.status === 'voting'
+                    ? 'bg-amber-400/20 text-amber-400 border-amber-400/30'
+                    : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                }`}>
+                  {activeMatch.status === 'live'
+                    ? '● En Juego'
+                    : activeMatch.status === 'closed'
+                    ? '📋 Verificación de Acta'
+                    : activeMatch.status === 'voting'
+                    ? '⭐ Votaciones Abiertas (48h)'
+                    : 'Próximo Encuentro'}
+                </span>
+
+                {activeMatch.isOfficial === false && (
+                  <span className="text-[11px] font-black uppercase px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                    🧪 Modo Prueba (Solo Admin · Sin efecto en liga/mercado)
+                  </span>
+                )}
+              </div>
 
               <span className="text-xs text-neutral-400 font-semibold">
                 Formato libre ({activeMatch.teamA?.length || 0} vs {activeMatch.teamB?.length || 0})
@@ -1125,6 +1133,11 @@ export default function MatchDayView({
                       </div>
                       <div className="min-w-0">
                         <span className="font-bold text-sm text-white block capitalize truncate">
+                          {m.isOfficial === false && (
+                            <span className="text-[10px] font-black uppercase bg-purple-500/20 text-purple-300 border border-purple-500/40 px-1.5 py-0.5 rounded mr-1.5">
+                              🧪 Prueba
+                            </span>
+                          )}
                           {m.date
                             ? new Date(m.date).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })
                             : 'Fecha pendiente'}
@@ -1296,6 +1309,25 @@ export default function MatchDayView({
                               </tbody>
                             </table>
                           </div>
+                        </div>
+                      )}
+
+                      {m.isOfficial === false && user?.role === 'admin' && (
+                        <div className="flex justify-end pt-1">
+                          <button
+                            onClick={async () => {
+                              if (!confirm('¿Eliminar este partido de prueba?')) return;
+                              const res = await egolDb.cancelMatch(m.id);
+                              if (res.success) {
+                                await loadMatches();
+                              } else {
+                                alert(res.message);
+                              }
+                            }}
+                            className="px-3 py-1.5 bg-red-950/60 hover:bg-red-900/80 border border-red-500/30 text-red-300 font-bold rounded-lg text-xs transition"
+                          >
+                            🗑 Eliminar partido de prueba
+                          </button>
                         </div>
                       )}
                     </div>

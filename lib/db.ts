@@ -58,8 +58,8 @@ export function computeStatsAndScoreFromEvents(
 }
 
 export function isMarketOrLineupLocked(matches: PachangaMatch[]): { isLocked: boolean; reason?: string } {
-  // Los partidos cancelados nunca bloquean el mercado ni las alineaciones
-  const validMatches = matches.filter(m => m.status !== ('cancelled' as any));
+  // Los partidos cancelados o de prueba (isOfficial === false) nunca bloquean el mercado ni las alineaciones
+  const validMatches = matches.filter(m => m.status !== ('cancelled' as any) && m.isOfficial !== false);
   const active = validMatches.find(m => m.status === 'live' || m.status === 'closed' || m.status === 'voting' || m.status === 'locked');
   if (active) {
     return {
@@ -746,7 +746,8 @@ export const egolDb = {
       await Promise.allSettled(expiredUpcomingIds.map(id => this.cancelMatch(id)));
     }
 
-    return activeMatches;
+    const isAdmin = this.getCurrentUser()?.role === 'admin';
+    return isAdmin ? activeMatches : activeMatches.filter(m => m.isOfficial !== false);
   },
 
   async getMatch(id: string): Promise<PachangaMatch | undefined> {
@@ -785,9 +786,11 @@ export const egolDb = {
     format: number;
     teamA?: string[];
     teamB?: string[];
+    isOfficial?: boolean;
   }): Promise<PachangaMatch> {
     const teamA = payload.teamA || [];
     const teamB = payload.teamB || [];
+    const isOfficial = payload.isOfficial ?? true;
     let { data, error } = await supabase
       .from('pachangas')
       .insert({
@@ -797,7 +800,8 @@ export const egolDb = {
         status: 'upcoming',
         format: payload.format || 5,
         team_a: teamA,
-        team_b: teamB
+        team_b: teamB,
+        is_official: isOfficial
       })
       .select()
       .single();
@@ -813,7 +817,8 @@ export const egolDb = {
           status: 'open',
           format: payload.format || 5,
           team_a: teamA,
-          team_b: teamB
+          team_b: teamB,
+          is_official: isOfficial
         })
         .select()
         .single();
@@ -986,8 +991,8 @@ export const egolDb = {
       console.error('Error updating match with acta:', matchErr);
     }
 
-    // 2. Actualizar estadísticas y precio de cada jugador solo si el acta ya queda puntuada ('scored')
-    if (newStatus === 'scored') {
+    // 2. Actualizar estadísticas y precio de cada jugador solo si el acta ya queda puntuada ('scored') y es partido oficial
+    if (newStatus === 'scored' && updatedMatch?.is_official !== false) {
     try {
       const { data: currentPlayers } = await supabase.from('players').select('*');
       if (currentPlayers) {
@@ -1475,6 +1480,13 @@ export const egolDb = {
       // Actualizar jugadores
       const updatedPlayerStats = { ...(match.playerStats || {}) };
       for (const [pId, sc] of Object.entries(playerScores)) {
+        updatedPlayerStats[pId] = {
+          ...(updatedPlayerStats[pId] || { goals: 0, assists: 0, ownGoals: 0, saves: 0 }),
+          rating: Math.round(sc.votesPoints * 100) / 100
+        };
+
+        if (match.isOfficial === false) continue;
+
         const p = currentPlayers.find((item: any) => item.id === pId);
         if (!p) continue;
 
@@ -1496,11 +1508,6 @@ export const egolDb = {
         const newCount = prevCount + 1;
         const newAvg = Math.round((((prevAvg * prevCount) + sc.votesPoints) / newCount) * 10) / 10;
 
-        updatedPlayerStats[pId] = {
-          ...(updatedPlayerStats[pId] || { goals: 0, assists: 0, ownGoals: 0, saves: 0 }),
-          rating: Math.round(sc.votesPoints * 100) / 100
-        };
-
         await supabase
           .from('players')
           .update({
@@ -1514,33 +1521,35 @@ export const egolDb = {
           .eq('id', pId);
       }
 
-      // Actualizar puntuaciones de mánagers con snapshots
-      const { data: allProfiles } = await supabase.from('profiles').select('*');
-      if (allProfiles && allProfiles.length > 0) {
-        for (const prof of allProfiles) {
-          const snapshot = match.lineupSnapshots?.[prof.id];
-          const starterIds: string[] = snapshot?.starters ?? (
-            Array.isArray(prof.starter_player_ids)
-              ? prof.starter_player_ids
-              : (Array.isArray(prof.starterPlayerIds) ? prof.starterPlayerIds : [])
-          );
-          const captainId = snapshot?.captainId ?? (prof.captain_id ?? prof.captainId ?? null);
+      // Actualizar puntuaciones de mánagers con snapshots (solo en partidos oficiales)
+      if (match.isOfficial !== false) {
+        const { data: allProfiles } = await supabase.from('profiles').select('*');
+        if (allProfiles && allProfiles.length > 0) {
+          for (const prof of allProfiles) {
+            const snapshot = match.lineupSnapshots?.[prof.id];
+            const starterIds: string[] = snapshot?.starters ?? (
+              Array.isArray(prof.starter_player_ids)
+                ? prof.starter_player_ids
+                : (Array.isArray(prof.starterPlayerIds) ? prof.starterPlayerIds : [])
+            );
+            const captainId = snapshot?.captainId ?? (prof.captain_id ?? prof.captainId ?? null);
 
-          const { totalPoints: matchPoints } = calculateManagerPoints(
-            { starters: starterIds, captainId },
-            playerScores
-          );
+            const { totalPoints: matchPoints } = calculateManagerPoints(
+              { starters: starterIds, captainId },
+              playerScores
+            );
 
-          const currentTotal = Number(prof.total_points || 0);
-          const newTotal = currentTotal + matchPoints;
+            const currentTotal = Number(prof.total_points || 0);
+            const newTotal = currentTotal + matchPoints;
 
-          await supabase
-            .from('profiles')
-            .update({
-              last_match_points: matchPoints,
-              total_points: newTotal
-            })
-            .eq('id', prof.id);
+            await supabase
+              .from('profiles')
+              .update({
+                last_match_points: matchPoints,
+                total_points: newTotal
+              })
+              .eq('id', prof.id);
+          }
         }
       }
 
@@ -1554,7 +1563,12 @@ export const egolDb = {
         .eq('id', matchId);
 
       await this.syncCurrentUser();
-      return { success: true, message: '¡Resultados oficiales publicados con éxito!' };
+      return {
+        success: true,
+        message: match.isOfficial === false
+          ? '¡Partido de prueba finalizado! Las puntuaciones simuladas se han guardado sin afectar a la liga ni al mercado.'
+          : '¡Resultados oficiales publicados con éxito!'
+      };
     } catch (e: any) {
       console.error('Error publishing match results:', e);
       return { success: false, message: e.message || 'Error al publicar resultados.' };
@@ -1573,7 +1587,7 @@ export const egolDb = {
       }
 
       const finishedMatches = matches
-        .filter(m => m.status === 'scored' || m.status === 'published')
+        .filter(m => m.isOfficial !== false && (m.status === 'scored' || m.status === 'published'))
         .sort((a, b) => a.date.localeCompare(b.date));
 
       if (finishedMatches.length === 0) {
@@ -1736,14 +1750,14 @@ export const egolDb = {
       );
       if (!hasPendingPoints) return false;
 
-      // Comprobar si hay algún partido puntuado/publicado en el año actual
+      // Comprobar si hay algún partido oficial puntuado/publicado en el año actual
       const { data: matchRows } = await supabase
         .from('pachangas')
-        .select('date, status');
+        .select('date, status, is_official');
 
       const finishedStatuses = ['scored', 'published'];
       const finishedMatches = (matchRows || []).filter((m: any) =>
-        finishedStatuses.includes(normalizeMatchStatus(m.status)) && m.date
+        m.is_official !== false && finishedStatuses.includes(normalizeMatchStatus(m.status)) && m.date
       );
 
       const hasFinishedInCurrentYear = finishedMatches.some((m: any) => {

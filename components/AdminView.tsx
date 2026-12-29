@@ -94,6 +94,7 @@ export default function AdminView({
   const [startTime, setStartTime] = useState('17:00');
   const [endTime, setEndTime] = useState('18:30');
   const [format, setFormat] = useState(5);
+  const [isTestMatch, setIsTestMatch] = useState(false);
 
   // Formulario Nuevo Jugador / Invitado
   const [newPlayerName, setNewPlayerName] = useState('');
@@ -140,11 +141,12 @@ export default function AdminView({
   const handleCreateMatch = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const created = await egolDb.createMatch({ date, startTime, endTime, format });
+      const created = await egolDb.createMatch({ date, startTime, endTime, format, isOfficial: !isTestMatch });
       await loadData();
       setSelectedMatchId(created.id);
+      setIsTestMatch(false);
       onRefresh();
-      alert('Partido creado con éxito.');
+      alert(isTestMatch ? 'Partido de prueba creado (solo visible para admin).' : 'Partido creado con éxito.');
     } catch (e) {
       console.error(e);
       alert('Error al crear el partido.');
@@ -545,11 +547,27 @@ export default function AdminView({
               />
             </div>
 
+            <div className="flex items-start gap-2 pt-1 bg-purple-950/20 border border-purple-500/25 rounded-xl p-2.5">
+              <input
+                type="checkbox"
+                id="isTestMatch"
+                checked={isTestMatch}
+                onChange={(e) => setIsTestMatch(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-purple-400 rounded"
+              />
+              <label htmlFor="isTestMatch" className="text-xs text-neutral-300 cursor-pointer leading-snug">
+                <strong className="text-purple-300">Modo prueba (solo visible para admin)</strong>
+                <span className="block text-[11px] text-neutral-400 mt-0.5">
+                  No bloquea el mercado ni la alineación a los demás, y al finalizar no altera puntos ni precios.
+                </span>
+              </label>
+            </div>
+
             <button
               type="submit"
               className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-black rounded-xl text-xs uppercase transition"
             >
-              Publicar Partido
+              {isTestMatch ? 'Crear Partido de Prueba' : 'Publicar Partido'}
             </button>
           </form>
         </div>
@@ -986,9 +1004,14 @@ export default function AdminView({
         <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-5">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-4 border-b border-neutral-800">
             <div>
-              <h3 className="text-sm font-black text-white flex items-center gap-2">
+              <h3 className="text-sm font-black text-white flex items-center gap-2 flex-wrap">
                 <Users className="h-4 w-4 text-amber-400" />
                 Convocatoria — {currentMatch.date}
+                {currentMatch.isOfficial === false && (
+                  <span className="text-[10px] font-black uppercase bg-purple-500/20 text-purple-300 border border-purple-500/40 px-2 py-0.5 rounded-full">
+                    🧪 Prueba (Solo Admin)
+                  </span>
+                )}
               </h3>
               <p className="text-xs text-neutral-500 mt-0.5">
                 {currentMatch.startTime} – {currentMatch.endTime} · Formato abierto (desigual permitido)
@@ -1005,7 +1028,7 @@ export default function AdminView({
                 <option value="">(Cerrar selección de partido)</option>
                 {matches.map(m => (
                   <option key={m.id} value={m.id}>
-                    {m.date} ({m.startTime} - {m.endTime}) · {m.status}
+                    {m.isOfficial === false ? '[PRUEBA] ' : ''}{m.date} ({m.startTime} - {m.endTime}) · {m.status}
                   </option>
                 ))}
               </select>

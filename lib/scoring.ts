@@ -365,7 +365,9 @@ export function computeAccumulatedPlayerPoints(
   matches: PachangaMatch[]
 ): Record<string, { totalPoints: number; matchesCount: number; avgPoints: number }> {
   const totals: Record<string, { totalPoints: number; matchesCount: number; avgPoints: number }> = {};
-  const finishedMatches = matches.filter(m => m.status === 'scored' || m.status === 'published');
+  const finishedMatches = matches.filter(
+    m => m.isOfficial !== false && (m.status === 'scored' || m.status === 'published')
+  );
 
   for (const m of finishedMatches) {
     const scores = computeScoresForMatch(m);
