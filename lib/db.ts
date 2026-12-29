@@ -1583,11 +1583,15 @@ export const egolDb = {
       const runningPrices: Record<string, number> = {};
       const previousPrices: Record<string, number> = {};
       const lastChangePct: Record<string, number> = {};
+      const totalPointsSum: Record<string, number> = {};
+      const matchesPlayedCount: Record<string, number> = {};
 
       currentPlayers.forEach((p: any) => {
         runningPrices[p.id] = 20000;
         previousPrices[p.id] = 20000;
         lastChangePct[p.id] = 0;
+        totalPointsSum[p.id] = 0;
+        matchesPlayedCount[p.id] = 0;
       });
 
       for (const m of finishedMatches) {
@@ -1641,20 +1645,27 @@ export const egolDb = {
           previousPrices[pId] = runningPrices[pId] ?? 20000;
           runningPrices[pId] = sc.newPrice;
           lastChangePct[pId] = Math.round(sc.priceChangePct * 100) / 100;
+          totalPointsSum[pId] = (totalPointsSum[pId] ?? 0) + sc.totalPoints;
+          matchesPlayedCount[pId] = (matchesPlayedCount[pId] ?? 0) + 1;
         }
       }
 
       await Promise.all(
-        currentPlayers.map((p: any) =>
-          supabase
+        currentPlayers.map((p: any) => {
+          const count = matchesPlayedCount[p.id] ?? 0;
+          const totalPts = totalPointsSum[p.id] ?? 0;
+          const avgPts = count > 0 ? Math.round((totalPts / count) * 10) / 10 : 0;
+          return supabase
             .from('players')
             .update({
               previous_price: previousPrices[p.id] ?? 20000,
               current_price: runningPrices[p.id] ?? 20000,
               price_change_pct: lastChangePct[p.id] ?? 0,
+              average_rating: avgPts,
+              ratings_count: count,
             })
-            .eq('id', p.id)
-        )
+            .eq('id', p.id);
+        })
       );
 
       return {
