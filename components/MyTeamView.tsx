@@ -140,8 +140,8 @@ export default function MyTeamView({
     }
   };
 
-  const handleSetCaptain = async (playerId: string) => {
-    const newCap = user.captainId === playerId ? null : playerId;
+  const handleSetCaptain = async (playerId: string | null) => {
+    const newCap = playerId || null;
     try {
       const res = await egolDb.setCaptain(newCap);
       if (res.success) {
@@ -159,7 +159,7 @@ export default function MyTeamView({
     const isCaptain = user.captainId === player.id;
 
     return (
-      <div className="flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-neutral-800/40 transition-colors">
+      <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-neutral-800/40 transition-colors">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
           <div className="w-8 h-8 rounded-full overflow-hidden bg-neutral-800 border border-neutral-700 flex-shrink-0">
             <img src={player.avatarUrl || '/logo.png'} alt={player.name} className="w-full h-full object-cover" />
@@ -169,21 +169,19 @@ export default function MyTeamView({
               <span className="font-bold text-xs sm:text-sm text-white truncate max-w-[130px] xs:max-w-none">
                 {player.name}
               </span>
-              {player.isGuest && <span className="text-neutral-500 font-normal text-[10px] sm:text-xs">(invitado)</span>}
+              {player.isGuest && <span className="text-neutral-500 font-normal text-[10px] sm:text-xs whitespace-nowrap">(invitado)</span>}
               {isCaptain && (
-                <span className="bg-amber-400 text-neutral-950 font-black text-[9px] px-1.5 py-0.2 rounded inline-flex items-center gap-0.5">
+                <span className="bg-amber-400 text-neutral-950 font-black text-[9px] px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 whitespace-nowrap">
                   <Crown className="h-2.5 w-2.5" />
-                  CAPITÁN (×2)
+                  CAP (×2)
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-neutral-500 mt-0.5">
-              <span className="font-bold text-amber-400">{formatCurrency(player.currentPrice)}</span>
-              <span>G: {player.stats.goals}</span>
-              <span>A: {player.stats.assists}</span>
+            <div className="flex items-center gap-2.5 text-[11px] sm:text-xs text-neutral-500 mt-0.5 flex-wrap">
+              <span className="font-bold text-amber-400 whitespace-nowrap">{formatCurrency(player.currentPrice)}</span>
               {hasPlayedMatches && (playerPointsMap[player.id]?.matchesCount > 0 || player.ratingsCount > 0) && (
-                <span className="flex items-center gap-0.5 text-amber-400 font-bold">
-                  <Star className="h-3 w-3 fill-amber-400" />
+                <span className="flex items-center gap-0.5 text-amber-400 font-bold whitespace-nowrap">
+                  <Star className="h-3 w-3 fill-amber-400 flex-shrink-0" />
                   {playerPointsMap[player.id]
                     ? `${playerPointsMap[player.id].totalPoints} pts`
                     : `${player.averageRating} pts`}
@@ -195,48 +193,30 @@ export default function MyTeamView({
 
         {/* Botones */}
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-          {isStarter && (
-            <button
-              onClick={() => handleSetCaptain(player.id)}
-              disabled={lockStatus.isLocked}
-              className={`p-1.5 rounded-lg text-xs font-black transition flex items-center gap-1 ${
-                lockStatus.isLocked
-                  ? 'bg-neutral-800 text-neutral-600 cursor-not-allowed'
-                  : isCaptain
-                  ? 'bg-amber-400 text-neutral-950 shadow-sm'
-                  : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-amber-400'
-              }`}
-              title={isCaptain ? 'Quitar capitanía' : 'Hacer capitán (puntos ×2)'}
-            >
-              <Crown className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{isCaptain ? 'Capitán' : 'Cap'}</span>
-            </button>
-          )}
-
           <button
             onClick={() => handleToggleStarter(player.id)}
             disabled={lockStatus.isLocked}
-            className={`w-20 sm:w-24 py-1.5 font-bold rounded-lg text-xs transition flex items-center justify-center gap-1 ${
+            className={`px-2.5 sm:px-3 py-1.5 font-bold rounded-lg text-[11px] sm:text-xs transition flex items-center justify-center gap-1 whitespace-nowrap ${
               lockStatus.isLocked
                 ? 'bg-neutral-800 text-neutral-600 cursor-not-allowed'
                 : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'
             }`}
           >
             <ArrowLeftRight className="h-3 w-3 flex-shrink-0" />
-            <span className="hidden xs:inline">{isStarter ? 'Banquillo' : (starters.length >= TITULARES ? 'Cambiar' : 'Titular')}</span>
-            <span className="xs:hidden">{isStarter ? 'Banq' : (starters.length >= TITULARES ? 'Camb' : 'Tit')}</span>
+            <span>{isStarter ? 'Banquillo' : (starters.length >= TITULARES ? 'Cambiar' : 'Titular')}</span>
           </button>
           <button
             onClick={() => handleSell(player.id)}
             disabled={lockStatus.isLocked}
-            className={`w-16 sm:w-20 py-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 ${
+            className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 whitespace-nowrap ${
               lockStatus.isLocked
                 ? 'text-neutral-600 cursor-not-allowed'
-                : 'text-neutral-400 hover:bg-neutral-800'
+                : 'text-neutral-400 hover:bg-neutral-800 hover:text-red-400'
             }`}
+            title="Vender jugador"
           >
-            <Trash2 className="h-3 w-3 flex-shrink-0" />
-            <span>Vender</span>
+            <Trash2 className="h-3.5 w-3.5 flex-shrink-0" />
+            <span className="hidden xs:inline">Vender</span>
           </button>
         </div>
       </div>
@@ -261,6 +241,32 @@ export default function MyTeamView({
         <div className="p-3.5 bg-amber-950/40 border border-amber-500/40 text-amber-300 rounded-xl text-xs font-bold flex items-center gap-2.5">
           <Lock className="h-4 w-4 text-amber-400 flex-shrink-0" />
           <span>{lockStatus.reason || 'Alineaciones bloqueadas: los cambios se aplicarán en la próxima jornada.'}</span>
+        </div>
+      )}
+
+      {/* Selector de Capitán */}
+      {starters.length > 0 && (
+        <div className="bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-sm">
+          <div className="flex items-center gap-2">
+            <Crown className="h-4 w-4 text-amber-400 flex-shrink-0" />
+            <div>
+              <span className="text-xs font-black text-white block">Capitán del Equipo (×2)</span>
+              <span className="text-[11px] text-neutral-500">Elige qué titular puntúa doble esta jornada</span>
+            </div>
+          </div>
+          <select
+            value={user.captainId && starters.some(s => s.id === user.captainId) ? user.captainId : ''}
+            onChange={(e) => handleSetCaptain(e.target.value || null)}
+            disabled={lockStatus.isLocked}
+            className="w-full sm:w-52 bg-neutral-950 border border-neutral-800 text-white text-xs font-bold p-2.5 rounded-xl focus:outline-none focus:border-amber-400 disabled:opacity-50"
+          >
+            <option value="">Sin capitán</option>
+            {starters.map(s => (
+              <option key={s.id} value={s.id}>
+                {s.name}{s.isGuest ? ' (invitado)' : ''}
+              </option>
+            ))}
+          </select>
         </div>
       )}
 
