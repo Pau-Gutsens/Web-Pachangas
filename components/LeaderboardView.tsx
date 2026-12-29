@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { UserAccount, PachangaMatch, Player, SeasonChampion } from '../types';
 import { egolDb } from '../lib/db';
+import { computeScoresForMatch } from '../lib/scoring';
 import { Flame, Star, Trophy, Calendar, Users, ChevronDown, ChevronUp } from 'lucide-react';
 import { formatCurrency, formatPoints } from '../lib/utils';
 
@@ -71,12 +72,7 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
   const convokedRanking = useMemo(() => {
     if (!currentMatch || !players.length) return [];
 
-    const scoreA = currentMatch.scoreA ?? 0;
-    const scoreB = currentMatch.scoreB ?? 0;
-    const isFinished = currentMatch.status === 'scored' || currentMatch.status === 'published';
-    const isDraw = isFinished && scoreA === scoreB;
-    const winner = scoreA > scoreB ? 'A' : scoreB > scoreA ? 'B' : (isDraw ? 'draw' : null);
-
+    const matchScores = computeScoresForMatch(currentMatch);
     const list: any[] = [];
     const allConvoked: { id: string; team: 'A' | 'B' }[] = [
       ...(currentMatch.teamA || []).map(id => ({ id, team: 'A' as const })),
@@ -88,16 +84,7 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
       if (!p) return;
 
       const st = currentMatch.playerStats?.[id] || { goals: 0, assists: 0, ownGoals: 0, saves: 0, rating: 0 };
-      const votesPoints = Number(st.rating || 0);
-
-      // Estadísticas
-      let bruto = (st.goals * 3) + (st.assists * 1) - (st.ownGoals * 2);
-      bruto += Math.min(3, st.saves || 0) * 2;
-      if (winner === team) bruto += 3;
-      else if (winner === 'draw') bruto += 1;
-
-      const statsPoints = Math.max(0, Math.min(10, (Math.max(0, bruto) / 20) * 10));
-      const totalPoints = Math.floor(statsPoints + votesPoints + 0.5);
+      const sc = matchScores[id];
 
       list.push({
         player: p,
@@ -105,9 +92,9 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
         goals: st.goals || 0,
         assists: st.assists || 0,
         ownGoals: st.ownGoals || 0,
-        votesPoints,
-        statsPoints,
-        totalPoints
+        votesPoints: sc ? sc.votesPoints : Number(st.rating || 0),
+        statsPoints: sc ? sc.statsPoints : 0,
+        totalPoints: sc ? sc.totalPoints : 0
       });
     });
 

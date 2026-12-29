@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { UserAccount, Player, PachangaMatch } from '../types';
 import { egolDb, isMarketOrLineupLocked } from '../lib/db';
-import { calculateMatchScores } from '../lib/scoring';
+import { calculateMatchScores, computeAccumulatedPlayerPoints } from '../lib/scoring';
 import { formatCurrency, formatPercent } from '../lib/utils';
 import { Search, Star, TrendingUp, TrendingDown, Lock, SlidersHorizontal, X } from 'lucide-react';
 
@@ -41,67 +41,7 @@ export default function MarketView({
     fetchMatches();
   }, []);
 
-  const playerPointsMap = useMemo(() => {
-    const totals: Record<string, { totalPoints: number; matchesCount: number; avgPoints: number }> = {};
-    const finishedMatches = matches.filter(m => m.status === 'scored' || m.status === 'published');
-
-    for (const m of finishedMatches) {
-      const teamA = m.teamA || [];
-      const teamB = m.teamB || [];
-      const stats = m.playerStats || {};
-      const statsInput: Record<string, any> = {};
-      const directNormalizedVotes: Record<string, Record<string, number>> = {};
-      const hasRawVotes = m.rawVotes && Object.keys(m.rawVotes).length > 0;
-      const allIds = Array.from(new Set([...teamA, ...teamB, ...Object.keys(stats)]));
-
-      for (const pId of allIds) {
-        const st = stats[pId] || { goals: 0, assists: 0, ownGoals: 0, saves: 0 };
-        statsInput[pId] = {
-          playerId: pId,
-          team: teamA.includes(pId) ? 'A' : 'B',
-          goals: st.goals || 0,
-          assists: st.assists || 0,
-          ownGoals: st.ownGoals || 0,
-          saves: st.saves || 0,
-        };
-      }
-
-      if (!hasRawVotes) {
-        const hasStoredRatings = Object.values(stats).some((st: any) => st?.rating !== undefined && Number(st.rating) > 0);
-        if (hasStoredRatings && teamA.length >= 2 && teamB.length >= 2) {
-          const virtualVoters = [teamA[0], teamA[1], teamB[0], teamB[1]];
-          virtualVoters.forEach(vId => {
-            directNormalizedVotes[vId] = {};
-            allIds.forEach(tId => {
-              if (tId !== vId) {
-                const r = Number(stats[tId]?.rating ?? 5);
-                directNormalizedVotes[vId][tId] = Math.max(0, Math.min(1, r / 10));
-              }
-            });
-          });
-        }
-      }
-
-      const scores = calculateMatchScores({
-        scoreA: m.scoreA ?? 0,
-        scoreB: m.scoreB ?? 0,
-        stats: statsInput,
-        votesByVoter: hasRawVotes ? m.rawVotes : undefined,
-        directNormalizedVotes: !hasRawVotes && Object.keys(directNormalizedVotes).length > 0 ? directNormalizedVotes : undefined,
-      });
-
-      for (const [pId, sc] of Object.entries(scores)) {
-        if (!totals[pId]) {
-          totals[pId] = { totalPoints: 0, matchesCount: 0, avgPoints: 0 };
-        }
-        totals[pId].totalPoints += sc.totalPoints;
-        totals[pId].matchesCount += 1;
-        totals[pId].avgPoints = Math.round((totals[pId].totalPoints / totals[pId].matchesCount) * 10) / 10;
-      }
-    }
-
-    return totals;
-  }, [matches]);
+  const playerPointsMap = useMemo(() => computeAccumulatedPlayerPoints(matches), [matches]);
 
   const filteredPlayers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

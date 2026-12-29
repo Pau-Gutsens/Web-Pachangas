@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { UserAccount, Player, PachangaMatch } from '../types';
 import { egolDb } from '../lib/db';
+import { computeScoresForMatch } from '../lib/scoring';
 import { Calendar, Clock, Star, CheckCircle, Award, ChevronDown, ChevronUp, Users, ArrowUp, ArrowDown, HelpCircle, AlertCircle, Flame, Play, Undo2, XCircle, ShieldAlert } from 'lucide-react';
 
 export default function MatchDayView({
@@ -1100,6 +1101,7 @@ export default function MatchDayView({
               const teamAPlayers = players.filter(p => m.teamA?.includes(p.id));
               const teamBPlayers = players.filter(p => m.teamB?.includes(p.id));
               const allMatchPlayers = [...teamAPlayers, ...teamBPlayers];
+              const matchScores = isExpanded ? computeScoresForMatch(m) : {};
 
               return (
                 <div
@@ -1176,17 +1178,20 @@ export default function MatchDayView({
                             Equipo A ({teamAPlayers.length})
                           </span>
                           <div className="space-y-1">
-                            {teamAPlayers.map(p => (
-                              <div key={p.id} className="flex items-center justify-between text-neutral-300 py-0.5">
-                                <span className="truncate">{p.name} {p.isGuest ? '(invitado)' : ''}</span>
-                                {m.playerStats?.[p.id]?.rating ? (
-                                  <span className="text-amber-400 font-bold flex items-center gap-0.5">
-                                    <Star className="h-2.5 w-2.5 fill-amber-400" />
-                                    {m.playerStats[p.id].rating}
-                                  </span>
-                                ) : null}
-                              </div>
-                            ))}
+                            {teamAPlayers.map(p => {
+                              const pts = matchScores[p.id]?.totalPoints;
+                              return (
+                                <div key={p.id} className="flex items-center justify-between text-neutral-300 py-0.5">
+                                  <span className="truncate">{p.name} {p.isGuest ? '(invitado)' : ''}</span>
+                                  {pts !== undefined ? (
+                                    <span className="text-amber-400 font-bold flex items-center gap-0.5">
+                                      <Star className="h-2.5 w-2.5 fill-amber-400" />
+                                      {pts} pts
+                                    </span>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
                             {teamAPlayers.length === 0 && <span className="text-neutral-600">Sin jugadores</span>}
                           </div>
                         </div>
@@ -1196,17 +1201,20 @@ export default function MatchDayView({
                             Equipo B ({teamBPlayers.length})
                           </span>
                           <div className="space-y-1">
-                            {teamBPlayers.map(p => (
-                              <div key={p.id} className="flex items-center justify-between text-neutral-300 py-0.5">
-                                <span className="truncate">{p.name} {p.isGuest ? '(invitado)' : ''}</span>
-                                {m.playerStats?.[p.id]?.rating ? (
-                                  <span className="text-amber-400 font-bold flex items-center gap-0.5">
-                                    <Star className="h-2.5 w-2.5 fill-amber-400" />
-                                    {m.playerStats[p.id].rating}
-                                  </span>
-                                ) : null}
-                              </div>
-                            ))}
+                            {teamBPlayers.map(p => {
+                              const pts = matchScores[p.id]?.totalPoints;
+                              return (
+                                <div key={p.id} className="flex items-center justify-between text-neutral-300 py-0.5">
+                                  <span className="truncate">{p.name} {p.isGuest ? '(invitado)' : ''}</span>
+                                  {pts !== undefined ? (
+                                    <span className="text-amber-400 font-bold flex items-center gap-0.5">
+                                      <Star className="h-2.5 w-2.5 fill-amber-400" />
+                                      {pts} pts
+                                    </span>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
                             {teamBPlayers.length === 0 && <span className="text-neutral-600">Sin jugadores</span>}
                           </div>
                         </div>
@@ -1230,13 +1238,14 @@ export default function MatchDayView({
                                   <th className="py-2 px-2 text-center">Asist</th>
                                   <th className="py-2 px-2 text-center">Autogol</th>
                                   <th className="py-2 px-2 text-center">Salvada</th>
-                                  <th className="py-2 px-2 text-center">Nota ⭐</th>
+                                  <th className="py-2 px-2 text-center">Puntos ⭐</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-neutral-800">
                                 {allMatchPlayers.map(player => {
                                   const st = m.playerStats?.[player.id] || { goals: 0, assists: 0, ownGoals: 0, saves: 0 };
                                   const isTeamA = m.teamA?.includes(player.id);
+                                  const pts = matchScores[player.id]?.totalPoints;
 
                                   return (
                                     <tr key={player.id} className="hover:bg-neutral-800/30">
@@ -1266,10 +1275,10 @@ export default function MatchDayView({
                                         {(st.saves || 0) > 0 ? <span className="text-amber-300">🧤 {st.saves}</span> : '0'}
                                       </td>
                                       <td className="py-2 px-2 text-center font-black">
-                                        {st.rating && Number(st.rating) > 0 ? (
+                                        {pts !== undefined ? (
                                           <span className="inline-flex items-center gap-0.5 text-amber-400">
                                             <Star className="h-3 w-3 fill-amber-400" />
-                                            {st.rating}
+                                            {pts} pts
                                           </span>
                                         ) : (
                                           <span className="text-neutral-600">—</span>

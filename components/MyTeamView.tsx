@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { UserAccount, Player, PachangaMatch } from '../types';
 import { egolDb, isMarketOrLineupLocked, autoFillStarters } from '../lib/db';
+import { computeAccumulatedPlayerPoints } from '../lib/scoring';
 import { ArrowLeftRight, Trash2, Star, PlusCircle, Crown, Lock, X } from 'lucide-react';
 import { formatCurrency } from '../lib/utils';
 import { MAX_PLANTILLA, TITULARES } from '../lib/config';
@@ -38,6 +39,8 @@ export default function MyTeamView({
     };
     fetchMatches();
   }, []);
+
+  const playerPointsMap = useMemo(() => computeAccumulatedPlayerPoints(matches), [matches]);
 
   const ownedPlayers = players.filter(p => user.ownedPlayerIds.includes(p.id));
   const starters = ownedPlayers.filter(p => user.starterPlayerIds.includes(p.id));
@@ -178,10 +181,12 @@ export default function MyTeamView({
               <span className="font-bold text-amber-400">{formatCurrency(player.currentPrice)}</span>
               <span>G: {player.stats.goals}</span>
               <span>A: {player.stats.assists}</span>
-              {hasPlayedMatches && player.ratingsCount > 0 && (
+              {hasPlayedMatches && (playerPointsMap[player.id]?.matchesCount > 0 || player.ratingsCount > 0) && (
                 <span className="flex items-center gap-0.5 text-amber-400 font-bold">
                   <Star className="h-3 w-3 fill-amber-400" />
-                  {player.averageRating}
+                  {playerPointsMap[player.id]
+                    ? `${playerPointsMap[player.id].totalPoints} pts`
+                    : `${player.averageRating} pts`}
                 </span>
               )}
             </div>
