@@ -111,8 +111,8 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
 
     const rows = standings.map(user => {
       const snapshot = currentMatch.lineupSnapshots?.[user.id];
-      const starters = snapshot?.starters ?? user.starterPlayerIds;
-      const captainId = snapshot ? (snapshot.captainId ?? null) : user.captainId;
+      const starters = snapshot?.starters ?? [];
+      const captainId = snapshot ? (snapshot.captainId ?? null) : null;
 
       const { totalPoints, breakdown } = calculateManagerPoints(
         { starters, captainId },
@@ -170,18 +170,17 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
     const rows = standings.map(user => {
       let totalSeasonPoints = 0;
       const playerSeasonPoints: Record<string, number> = {};
-      let lastStarters: string[] = user.starterPlayerIds;
-      let lastCaptainId: string | null = user.captainId ?? null;
+      let lastStarters: string[] = [];
+      let lastCaptainId: string | null = null;
 
       scoresByMatch.forEach(({ match, scores }) => {
         const snapshot = match.lineupSnapshots?.[user.id];
-        const starters = snapshot?.starters ?? user.starterPlayerIds;
-        const captainId = snapshot ? (snapshot.captainId ?? null) : user.captainId;
+        if (!snapshot) return;
 
-        if (snapshot) {
-          lastStarters = snapshot.starters;
-          lastCaptainId = snapshot.captainId ?? null;
-        }
+        const starters = snapshot.starters || [];
+        const captainId = snapshot.captainId ?? null;
+        lastStarters = starters;
+        lastCaptainId = captainId;
 
         const { totalPoints, breakdown } = calculateManagerPoints(
           { starters, captainId },
