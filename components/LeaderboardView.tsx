@@ -3,12 +3,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { UserAccount, PachangaMatch, Player, SeasonChampion } from '../types';
 import { egolDb } from '../lib/db';
-import { computeScoresForMatch } from '../lib/scoring';
+import { computeScoresForMatch, calculateManagerPoints } from '../lib/scoring';
 import { Flame, Star, Trophy, Calendar, Users, ChevronDown, ChevronUp } from 'lucide-react';
 import { formatCurrency, formatPoints } from '../lib/utils';
 
 export default function LeaderboardView({ currentUser }: { currentUser?: UserAccount | null }) {
-  const [tab, setTab] = useState<'general' | 'ultima'>('general');
+  const [tab, setTab] = useState<'anual' | 'partidos' | 'ultima'>('anual');
   const [subTab, setSubTab] = useState<'jugadores' | 'managers'>('jugadores');
   const [standings, setStandings] = useState<UserAccount[]>([]);
   const [matches, setMatches] = useState<PachangaMatch[]>([]);
@@ -16,7 +16,9 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
   const [champions, setChampions] = useState<SeasonChampion[]>([]);
   const [selectedMatchId, setSelectedMatchId] = useState<string>('');
   const [expandedManagerId, setExpandedManagerId] = useState<string | null>(null);
+  const [expandedLastYearId, setExpandedLastYearId] = useState<string | null>(null);
   const currentYear = new Date().getFullYear();
+  const previousYear = currentYear - 1;
 
   useEffect(() => {
     const fetchData = async () => {
@@ -101,32 +103,176 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
     return list.sort((a, b) => b.totalPoints - a.totalPoints || b.votesPoints - a.votesPoints || b.goals - a.goals);
   }, [currentMatch, players]);
 
+  // Clasificación de los mánagers en la jornada seleccionada (tal como estaban en ese entonces)
+  const matchManagersRanking = useMemo(() => {
+    if (!currentMatch || !standings.length) return [];
+
+    const matchScores = computeScoresForMatch(currentMatch);
+
+    const rows = standings.map(user => {
+      const snapshot = currentMatch.lineupSnapshots?.[user.id];
+      const starters = snapshot?.starters ?? user.starterPlayerIds;
+      const captainId = snapshot ? (snapshot.captainId ?? null) : user.captainId;
+
+      const { totalPoints, breakdown } = calculateManagerPoints(
+        { starters, captainId },
+        matchScores
+      );
+
+      const lineup = starters
+        .map(pId => {
+          const p = players.find(x => x.id === pId);
+          return {
+            playerId: pId,
+            name: p ? p.name : pId,
+            isGuest: p?.isGuest ?? false,
+            isCaptain: pId === captainId,
+            pts: breakdown[pId] ?? 0
+          };
+        })
+        .sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name));
+
+      return {
+        user,
+        totalPoints,
+        lineup
+      };
+    });
+
+    rows.sort((a, b) => b.totalPoints - a.totalPoints || a.user.username.localeCompare(b.user.username));
+
+    let currentRank = 1;
+    return rows.map((row, idx) => {
+      if (idx > 0 && row.totalPoints < rows[idx - 1].totalPoints) {
+        currentRank = idx + 1;
+      }
+      return { ...row, displayRank: currentRank };
+    });
+  }, [currentMatch, standings, players]);
+
+  // Clasificación anual del año anterior ("Última") y cómo acabó la plantilla de cada mánager
+  const previousYearStandings = useMemo(() => {
+    if (!standings.length) return [];
+
+    const prevMatches = matches
+      .filter(m =>
+        m.isOfficial !== false &&
+        (m.status === 'scored' || m.status === 'published') &&
+        m.date?.startsWith(`${previousYear}-`)
+      )
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const scoresByMatch = prevMatches.map(m => ({
+      match: m,
+      scores: computeScoresForMatch(m)
+    }));
+
+    const rows = standings.map(user => {
+      let totalSeasonPoints = 0;
+      const playerSeasonPoints: Record<string, number> = {};
+      let lastStarters: string[] = user.starterPlayerIds;
+      let lastCaptainId: string | null = user.captainId ?? null;
+
+      scoresByMatch.forEach(({ match, scores }) => {
+        const snapshot = match.lineupSnapshots?.[user.id];
+        const starters = snapshot?.starters ?? user.starterPlayerIds;
+        const captainId = snapshot ? (snapshot.captainId ?? null) : user.captainId;
+
+        if (snapshot) {
+          lastStarters = snapshot.starters;
+          lastCaptainId = snapshot.captainId ?? null;
+        }
+
+        const { totalPoints, breakdown } = calculateManagerPoints(
+          { starters, captainId },
+          scores
+        );
+        totalSeasonPoints += totalPoints;
+        Object.entries(breakdown).forEach(([pId, pts]) => {
+          playerSeasonPoints[pId] = (playerSeasonPoints[pId] || 0) + pts;
+        });
+      });
+
+      const champEntry = champions.find(
+        c => c.year === previousYear && (c.userId === user.id || c.username.toLowerCase() === user.username.toLowerCase())
+      );
+      if (champEntry && champEntry.points > totalSeasonPoints) {
+        totalSeasonPoints = champEntry.points;
+      }
+
+      const finalLineup = lastStarters
+        .map(pId => {
+          const p = players.find(x => x.id === pId);
+          return {
+            playerId: pId,
+            name: p ? p.name : pId,
+            isGuest: p?.isGuest ?? false,
+            isCaptain: pId === lastCaptainId,
+            pts: playerSeasonPoints[pId] ?? 0
+          };
+        })
+        .sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name));
+
+      return {
+        user,
+        totalPoints: totalSeasonPoints,
+        lineup: finalLineup
+      };
+    });
+
+    rows.sort((a, b) => b.totalPoints - a.totalPoints || a.user.username.localeCompare(b.user.username));
+
+    let currentRank = 1;
+    return rows.map((row, idx) => {
+      if (idx > 0 && row.totalPoints < rows[idx - 1].totalPoints) {
+        currentRank = idx + 1;
+      }
+      return { ...row, displayRank: currentRank };
+    });
+  }, [matches, standings, players, champions, previousYear]);
+
   return (
     <div className="space-y-4 text-white">
       {/* Cabecera con selector compacto ajustado */}
       <div className="border-b border-neutral-800 pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg sm:text-xl font-black text-white">
-            {tab === 'general' ? `Clasificación General ${currentYear}` : 'Jornada'}
+            {tab === 'anual'
+              ? `Clasificación Anual ${currentYear}`
+              : tab === 'partidos'
+              ? 'Partidos'
+              : `Clasificación Última (${previousYear})`}
           </h2>
           <p className="text-xs text-neutral-400 mt-0.5">
-            {tab === 'general'
-              ? `Puntuación acumulada de la liga ${currentYear} (se reinicia cada año y corona a un campeón)`
-              : 'Desglose y rendimiento de la jornada seleccionada'}
+            {tab === 'anual'
+              ? `Puntuación acumulada de la liga ${currentYear} (se reinicia cada año)`
+              : tab === 'partidos'
+              ? 'Desglose y rendimiento de la jornada seleccionada'
+              : `Clasificación final de la liga ${previousYear} y plantilla con la que acabó cada mánager`}
           </p>
         </div>
 
         {/* Botones ajustados sin espacio sobrante */}
         <div className="inline-flex items-center gap-1 bg-neutral-900 border border-neutral-800 p-1 rounded-xl w-fit self-start sm:self-auto shadow-sm">
           <button
-            onClick={() => setTab('general')}
+            onClick={() => setTab('anual')}
             className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition ${
-              tab === 'general'
+              tab === 'anual'
                 ? 'bg-amber-400 text-neutral-950 shadow-sm'
                 : 'text-neutral-400 hover:text-white hover:bg-neutral-800/60'
             }`}
           >
-            General
+            Anual
+          </button>
+          <button
+            onClick={() => setTab('partidos')}
+            className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition ${
+              tab === 'partidos'
+                ? 'bg-amber-400 text-neutral-950 shadow-sm'
+                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/60'
+            }`}
+          >
+            Partidos
           </button>
           <button
             onClick={() => setTab('ultima')}
@@ -142,7 +288,7 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
       </div>
 
       {/* Contenido según la pestaña activa */}
-      {tab === 'general' ? (
+      {tab === 'anual' ? (
         <div className="space-y-4">
           {currentUser && (
             <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-3.5 sm:p-4 flex items-center justify-between gap-3 shadow-sm">
@@ -173,30 +319,6 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
                   <span className="text-[10px] text-neutral-400 uppercase font-bold block">Presupuesto</span>
                   <span className="text-sm font-black text-white">{formatCurrency(currentUser.budget)}</span>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {champions.length > 0 && (
-            <div className="bg-neutral-900 border border-amber-400/20 rounded-xl p-3.5 sm:p-4 shadow-sm">
-              <div className="flex items-center gap-2 mb-2.5">
-                <Trophy className="h-4 w-4 text-amber-400" />
-                <h3 className="text-xs font-black uppercase tracking-wider text-amber-400">
-                  Palmarés de Campeones Anuales
-                </h3>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {champions.map((c) => (
-                  <div
-                    key={`${c.year}-${c.userId}`}
-                    className="inline-flex items-center gap-2 bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-lg text-xs"
-                  >
-                    <span className="font-black text-amber-400">{c.year}</span>
-                    <span className="text-neutral-600">•</span>
-                    <span className="font-bold text-white">🏆 {c.username}</span>
-                    <span className="text-[11px] font-semibold text-neutral-400">({c.points} pts)</span>
-                  </div>
-                ))}
               </div>
             </div>
           )}
@@ -270,8 +392,8 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
             </div>
           </div>
         </div>
-      ) : (
-        /* Pestaña: Última Jornada con selector y desglose */
+      ) : tab === 'partidos' ? (
+        /* Pestaña: Partidos con selector y desglose */
         <div className="space-y-4">
           {matches.length > 0 && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-neutral-900 border border-neutral-800 p-3.5 rounded-xl">
@@ -430,21 +552,21 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
                   </div>
 
                   <div className="divide-y divide-neutral-800">
-                    {standings.map((user, idx) => {
-                      const isExpanded = expandedManagerId === user.id;
+                    {matchManagersRanking.map((row) => {
+                      const isExpanded = expandedManagerId === row.user.id;
                       return (
-                        <div key={user.id} className="p-3.5 hover:bg-neutral-800/30 transition">
+                        <div key={row.user.id} className="p-3.5 hover:bg-neutral-800/30 transition">
                           <button
-                            onClick={() => setExpandedManagerId(isExpanded ? null : user.id)}
+                            onClick={() => setExpandedManagerId(isExpanded ? null : row.user.id)}
                             className="w-full flex items-center justify-between text-left"
                           >
                             <div className="flex items-center gap-2.5">
-                              <span className="font-bold text-xs text-neutral-500 w-6 text-center">{idx + 1}º</span>
-                              <span className="font-bold text-sm text-white">{user.username}</span>
+                              <span className="font-bold text-xs text-neutral-500 w-6 text-center">{row.displayRank}º</span>
+                              <span className="font-bold text-sm text-white">{row.user.username}</span>
                             </div>
                             <div className="flex items-center gap-3">
                               <span className="font-black text-amber-400 text-sm">
-                                {user.lastMatchPoints || 0} pts
+                                {row.totalPoints} pts
                               </span>
                               {isExpanded ? <ChevronUp className="h-4 w-4 text-neutral-400" /> : <ChevronDown className="h-4 w-4 text-neutral-400" />}
                             </div>
@@ -453,25 +575,21 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
                           {isExpanded && (
                             <div className="mt-3 pt-3 border-t border-neutral-800/60 pl-8 space-y-1.5 text-xs">
                               <span className="text-[11px] uppercase font-bold text-neutral-500 block mb-1">
-                                Alineación titular:
+                                Alineación titular en esta jornada (ordenada por puntos):
                               </span>
-                              {user.starterPlayerIds.length === 0 ? (
+                              {row.lineup.length === 0 ? (
                                 <p className="text-neutral-500 italic">Sin jugadores alineados en esta jornada.</p>
                               ) : (
-                                user.starterPlayerIds.map(pId => {
-                                  const p = players.find(x => x.id === pId);
-                                  const sc = convokedRanking.find(x => x.player.id === pId);
-                                  const isCap = (pId === user.captainId);
-                                  const pts = sc ? sc.totalPoints * (isCap ? 2 : 1) : 0;
-                                  return (
-                                    <div key={pId} className="flex items-center justify-between py-0.5 text-neutral-300">
-                                      <span>
-                                        {p ? p.name : pId} {isCap && <strong className="text-amber-400 font-black ml-1">(Capitán ×2)</strong>}
-                                      </span>
-                                      <span className="font-bold text-amber-400">+{pts} pts</span>
-                                    </div>
-                                  );
-                                })
+                                row.lineup.map(item => (
+                                  <div key={item.playerId} className="flex items-center justify-between py-0.5 text-neutral-300">
+                                    <span>
+                                      {item.name}
+                                      {item.isGuest && <span className="text-neutral-500 ml-1 text-[10px]">(invitado)</span>}
+                                      {item.isCaptain && <strong className="text-amber-400 font-black ml-1">(Capitán ×2)</strong>}
+                                    </span>
+                                    <span className="font-bold text-amber-400">+{item.pts} pts</span>
+                                  </div>
+                                ))
                               )}
                             </div>
                           )}
@@ -487,6 +605,87 @@ export default function LeaderboardView({ currentUser }: { currentUser?: UserAcc
               No hay partidos registrados.
             </div>
           )}
+        </div>
+      ) : (
+        /* Pestaña: Última (Clasificación anual del año anterior y plantilla final) */
+        <div className="space-y-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-xl overflow-hidden shadow-sm">
+            <div className="px-4 py-3 border-b border-neutral-800 flex items-center justify-between flex-wrap gap-2">
+              <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
+                <Trophy className="h-4 w-4 text-amber-400" />
+                Clasificación Final Liga {previousYear}
+              </h3>
+              <span className="text-[11px] text-neutral-400 font-semibold">
+                Pulsa un mánager para ver su plantilla final
+              </span>
+            </div>
+
+            {previousYearStandings.length === 0 ? (
+              <div className="p-8 text-center text-neutral-500 text-sm">
+                No hay registros de la temporada {previousYear}.
+              </div>
+            ) : (
+              <div className="divide-y divide-neutral-800">
+                {previousYearStandings.map((row) => {
+                  const isExpanded = expandedLastYearId === row.user.id;
+                  const isFirst = row.displayRank === 1 && row.totalPoints > 0;
+                  const isSecond = row.displayRank === 2 && row.totalPoints > 0;
+                  const isThird = row.displayRank === 3 && row.totalPoints > 0;
+
+                  return (
+                    <div key={row.user.id} className={`p-3.5 hover:bg-neutral-800/30 transition ${isFirst ? 'bg-amber-500/5' : ''}`}>
+                      <button
+                        onClick={() => setExpandedLastYearId(isExpanded ? null : row.user.id)}
+                        className="w-full flex items-center justify-between text-left"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-black text-xs w-6 text-center">
+                            {isFirst ? '🥇' : isSecond ? '🥈' : isThird ? '🥉' : (
+                              <span className="text-neutral-500">{row.displayRank}º</span>
+                            )}
+                          </span>
+                          <span className="font-bold text-sm text-white">{row.user.username}</span>
+                          {isFirst && (
+                            <span className="text-[9px] uppercase font-black bg-amber-400 text-neutral-950 px-1.5 py-0.5 rounded">
+                              CAMPEÓN {previousYear}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-black text-amber-400 text-sm">
+                            {row.totalPoints} pts
+                          </span>
+                          {isExpanded ? <ChevronUp className="h-4 w-4 text-neutral-400" /> : <ChevronDown className="h-4 w-4 text-neutral-400" />}
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="mt-3 pt-3 border-t border-neutral-800/60 pl-8 space-y-1.5 text-xs">
+                          <span className="text-[11px] uppercase font-bold text-neutral-500 block mb-1">
+                            Plantilla final en {previousYear} (ordenada por puntos):
+                          </span>
+                          {row.lineup.length === 0 ? (
+                            <p className="text-neutral-500 italic">Sin jugadores alineados en {previousYear}.</p>
+                          ) : (
+                            row.lineup.map(item => (
+                              <div key={item.playerId} className="flex items-center justify-between py-0.5 text-neutral-300">
+                                <span>
+                                  {item.name}
+                                  {item.isGuest && <span className="text-neutral-500 ml-1 text-[10px]">(invitado)</span>}
+                                  {item.isCaptain && <strong className="text-amber-400 font-black ml-1">(Capitán ×2)</strong>}
+                                </span>
+                                <span className="font-bold text-amber-400">+{item.pts} pts</span>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

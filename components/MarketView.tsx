@@ -7,8 +7,8 @@ import { calculateMatchScores, computeAccumulatedPlayerPoints } from '../lib/sco
 import { formatCurrency, formatPercent } from '../lib/utils';
 import { Search, Star, TrendingUp, TrendingDown, Lock, SlidersHorizontal, X } from 'lucide-react';
 
-type MarketFilter = 'all' | 'free' | 'affordable' | 'owned' | 'regular' | 'guest';
-type MarketSort = 'name' | 'price_desc' | 'price_asc' | 'change_desc' | 'rating_desc' | 'goals_desc' | 'matches_desc';
+type MarketFilter = 'all' | 'regular' | 'guest';
+type MarketSort = 'name' | 'price_asc' | 'price_desc' | 'rating_desc';
 
 export default function MarketView({
   user,
@@ -45,15 +45,10 @@ export default function MarketView({
 
   const filteredPlayers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const ownedSet = new Set(user?.ownedPlayerIds || []);
-    const budget = user?.budget ?? 0;
 
     const filtered = players.filter(p => {
       if (q && !p.name.toLowerCase().includes(q)) return false;
 
-      if (filterType === 'free') return !ownedSet.has(p.id);
-      if (filterType === 'affordable') return !ownedSet.has(p.id) && p.currentPrice <= budget;
-      if (filterType === 'owned') return ownedSet.has(p.id);
       if (filterType === 'regular') return !p.isGuest;
       if (filterType === 'guest') return !!p.isGuest;
       return true;
@@ -61,24 +56,18 @@ export default function MarketView({
 
     return [...filtered].sort((a, b) => {
       switch (sortBy) {
-        case 'price_desc':
-          return b.currentPrice - a.currentPrice || a.name.localeCompare(b.name);
         case 'price_asc':
           return a.currentPrice - b.currentPrice || a.name.localeCompare(b.name);
-        case 'change_desc':
-          return b.priceChangePct - a.priceChangePct || b.currentPrice - a.currentPrice;
+        case 'price_desc':
+          return b.currentPrice - a.currentPrice || a.name.localeCompare(b.name);
         case 'rating_desc':
           return (playerPointsMap[b.id]?.totalPoints ?? b.averageRating) - (playerPointsMap[a.id]?.totalPoints ?? a.averageRating) || b.currentPrice - a.currentPrice;
-        case 'goals_desc':
-          return (b.stats?.goals || 0) - (a.stats?.goals || 0) || b.currentPrice - a.currentPrice;
-        case 'matches_desc':
-          return (b.stats?.matchesPlayed || 0) - (a.stats?.matchesPlayed || 0) || a.name.localeCompare(b.name);
         case 'name':
         default:
           return a.name.localeCompare(b.name);
       }
     });
-  }, [players, searchQuery, filterType, sortBy, user, playerPointsMap]);
+  }, [players, searchQuery, filterType, sortBy, playerPointsMap]);
 
   const hasActiveFilters = searchQuery.trim() !== '' || filterType !== 'all' || sortBy !== 'name';
 
@@ -175,12 +164,9 @@ export default function MarketView({
               className="bg-neutral-950 border border-neutral-800 text-white text-xs px-2.5 py-2 rounded-xl focus:outline-none focus:border-amber-400"
             >
               <option value="name">Nombre (A-Z)</option>
-              <option value="price_desc">Precio: Mayor a menor</option>
-              <option value="price_asc">Precio: Menor a mayor</option>
-              <option value="change_desc">Mayor subida (%)</option>
-              <option value="rating_desc">Más puntos</option>
-              <option value="goals_desc">Más goles</option>
-              <option value="matches_desc">Más partidos jugados</option>
+              <option value="price_asc">Ordenados por precio ascendente</option>
+              <option value="price_desc">Ordenados por precio descendente</option>
+              <option value="rating_desc">Ordenados por puntaje</option>
             </select>
 
             {hasActiveFilters && (
@@ -204,11 +190,6 @@ export default function MarketView({
           <div className="flex items-center gap-1.5 flex-wrap">
             {[
               { id: 'all', label: 'Todos' },
-              { id: 'free', label: 'Libres' },
-              ...(user ? [
-                { id: 'affordable', label: 'Fichables' },
-                { id: 'owned', label: 'Mi plantilla' }
-              ] : []),
               { id: 'regular', label: 'Habituales' },
               { id: 'guest', label: 'Invitados' }
             ].map(chip => (

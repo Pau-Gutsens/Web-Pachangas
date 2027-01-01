@@ -15,6 +15,7 @@ export default function AdminView({
 }) {
   const [matches, setMatches] = useState<PachangaMatch[]>([]);
   const [selectedMatchId, setSelectedMatchId] = useState<string>('');
+  const [adminTab, setAdminTab] = useState<'partidos' | 'cuentas'>('partidos');
   const [accounts, setAccounts] = useState<UserAccount[]>([]);
   const [transactions, setTransactions] = useState<BudgetTransaction[]>([]);
   const [txUserFilter, setTxUserFilter] = useState<string>('all');
@@ -471,16 +472,45 @@ export default function AdminView({
   return (
     <div className="space-y-6 sm:space-y-8 text-white max-w-5xl mx-auto">
       {/* Header Admin */}
-      <div className="border-b border-neutral-800 pb-3 sm:pb-4 flex items-center justify-between">
+      <div className="border-b border-neutral-800 pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <ShieldAlert className="h-5 w-5 text-red-400" />
           <h2 className="text-lg sm:text-xl font-black text-white">Panel de Administración</h2>
         </div>
-        <span className="text-xs bg-amber-400/10 text-amber-400 font-bold px-2 py-0.5 rounded border border-amber-400/20">
-          Admin: Pagusa (Gutsens)
-        </span>
+
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="inline-flex items-center gap-1 bg-neutral-900 border border-neutral-800 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setAdminTab('partidos')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition ${
+                adminTab === 'partidos'
+                  ? 'bg-amber-400 text-neutral-950 shadow-sm'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/60'
+              }`}
+            >
+              Partidos y Jugadores
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab('cuentas')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition ${
+                adminTab === 'cuentas'
+                  ? 'bg-amber-400 text-neutral-950 shadow-sm'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/60'
+              }`}
+            >
+              Cuentas y Presupuestos
+            </button>
+          </div>
+
+          <span className="text-xs bg-amber-400/10 text-amber-400 font-bold px-2 py-0.5 rounded border border-amber-400/20">
+            Admin: Pagusa (Gutsens)
+          </span>
+        </div>
       </div>
 
+      {adminTab === 'partidos' && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* 1. CREAR NUEVO PARTIDO CON HORARIO */}
         <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5">
@@ -639,7 +669,10 @@ export default function AdminView({
           </div>
         </div>
       </div>
+      )}
 
+      {adminTab === 'cuentas' && (
+      <>
       {/* 3. VÍNCULOS CUENTA - JUGADOR (SECCIÓN 2) */}
       <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -998,9 +1031,11 @@ export default function AdminView({
           </table>
         </div>
       </div>
+      </>
+      )}
 
       {/* 5. CONVOCATORIAS Y ASIGNACIÓN EQUIPOS (A vs B) */}
-      {currentMatch && (
+      {adminTab === 'partidos' && currentMatch && (
         <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-5">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-4 border-b border-neutral-800">
             <div>
@@ -1601,7 +1636,7 @@ export default function AdminView({
       )}
 
       {/* Si no hay partido activo seleccionado */}
-      {!currentMatch && (
+      {adminTab === 'partidos' && !currentMatch && (
         <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-6 sm:p-8 text-center text-neutral-400 space-y-3">
           <Calendar className="h-9 w-9 text-amber-400 mx-auto opacity-80" />
           <h3 className="font-bold text-sm sm:text-base text-white">No hay ninguna jornada activa pendiente de apuntar</h3>

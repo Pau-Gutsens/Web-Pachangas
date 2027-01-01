@@ -124,7 +124,7 @@ export default function MatchDayView({
     try {
       const res = await egolDb.addMatchEvent(activeMatch.id, {
         type: 'goal',
-        team: 'A' as 'A' | 'B', // DirectGoalModal.team se usa como referencia
+        team: directGoalModal.team,
         playerId: scorerId,
         assistantId: assistantId || undefined,
         createdByUserId: user.id,
